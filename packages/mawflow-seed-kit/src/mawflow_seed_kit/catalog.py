@@ -7,7 +7,7 @@ import json
 from typing import Any
 
 
-SEED_VERSION = "2.17.2"
+SEED_VERSION = "2.18.0"
 CONTRACT_VERSION = 2
 
 
@@ -25,6 +25,12 @@ def contract_fingerprint() -> str:
     return f"sha256:{hashlib.sha256(encoded).hexdigest()}"
 
 
+@lru_cache(maxsize=1)
+def component_governance_contract() -> dict[str, Any]:
+    raw = files("mawflow_seed_kit").joinpath("resources/contracts/v2/component-governance.json").read_bytes()
+    return {**json.loads(raw), "fingerprint": "sha256:" + hashlib.sha256(raw).hexdigest()}
+
+
 def public_catalog() -> dict[str, Any]:
     payload = catalog()
     return {
@@ -38,6 +44,7 @@ def public_catalog() -> dict[str, Any]:
         "profiles": payload["profiles"],
         "agent_bootstrap": payload.get("agent_bootstrap", {}),
         "governance": payload.get("governance", {}),
+        "component_governance": component_governance_contract(),
         "trust_boundary": {
             "arbitrary_paths_writable": False,
             "project_schema_can_expand_host_permissions": False,

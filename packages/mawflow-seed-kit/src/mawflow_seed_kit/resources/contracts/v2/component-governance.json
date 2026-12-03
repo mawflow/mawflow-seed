@@ -1,0 +1,634 @@
+{
+  "schema": "mawflow.component_governance.v1",
+  "version": 1,
+  "minimum_seed_contract": "2",
+  "read_operations": [
+    "list",
+    "detail",
+    "operation.status",
+    "worktree.references"
+  ],
+  "write_operations": [
+    "component.create",
+    "metadata.update",
+    "component.enable",
+    "component.disable",
+    "component.remove",
+    "source.bind",
+    "source.unbind",
+    "configuration.declare",
+    "configuration.patch",
+    "commands.update",
+    "runtime.update",
+    "source.clone",
+    "source.refresh",
+    "source.consolidate",
+    "operation.recover",
+    "operation.cancel",
+    "configuration.index.repair",
+    "operation.observe"
+  ],
+  "configuration_formats": [
+    "yaml",
+    "json",
+    "jsonc",
+    "env",
+    "properties",
+    "ini",
+    "conf",
+    "php",
+    "javascript"
+  ],
+  "root_references": [
+    "project",
+    "governance",
+    "worktree",
+    "engineering",
+    "source"
+  ],
+  "declaration_states": [
+    "enabled",
+    "disabled",
+    "optional"
+  ],
+  "effect_states": [
+    "not_verified",
+    "pending",
+    "verified",
+    "failed",
+    "persisted",
+    "applied"
+  ],
+  "confirmation": "server_stored_plan_key_and_phrase",
+  "limits": {
+    "configuration_items": 200,
+    "sources_per_item": 16,
+    "commands": 30,
+    "file_bytes": 2097152,
+    "plan_minutes": 30
+  },
+  "trust_boundary": {
+    "evaluates_application_code": false,
+    "implicit_network": false,
+    "implicit_execution": false,
+    "source_deletion": false,
+    "public_absolute_paths": false,
+    "cross_git_atomic_commit": false
+  },
+  "operation_statuses": [
+    "previewed",
+    "applying",
+    "applied",
+    "rolled_back",
+    "recovery_required",
+    "running",
+    "failed",
+    "failed_source_retained",
+    "cancel_requested",
+    "cancelled",
+    "cancelled_source_retained"
+  ],
+  "network_actions": {
+    "source.clone": "explicit_confirm_then_clone_and_bind",
+    "source.refresh": "explicit_confirm_then_fetch_only",
+    "detail": "local_only",
+    "credential_executor": "Host Git Access Profile or explicit CLI Git environment",
+    "cancellation": "persistent_request; terminate_owned_git_process; retain_completed_source; no_binding_on_cancel"
+  },
+  "error_codes": [
+    "seed_change_absolute_path_required",
+    "seed_change_audit_conflict",
+    "seed_change_audit_write_failed",
+    "seed_change_boolean_or_optional_required",
+    "seed_change_boolean_required",
+    "seed_change_catalog_enum_missing",
+    "seed_change_component_referenced_by_module",
+    "seed_change_component_referenced_by_runtime",
+    "seed_change_config_conflict",
+    "seed_change_confirmation_required",
+    "seed_change_contract_conflict",
+    "seed_change_duplicate_target",
+    "seed_change_field_forbidden",
+    "seed_change_field_scope_forbidden",
+    "seed_change_idempotency_conflict",
+    "seed_change_integer_required",
+    "seed_change_invalid_access_profile_ref",
+    "seed_change_invalid_component_source_ref",
+    "seed_change_invalid_credential_binding",
+    "seed_change_invalid_date",
+    "seed_change_invalid_git_access_profile_ref",
+    "seed_change_invalid_git_ref",
+    "seed_change_invalid_item_key",
+    "seed_change_invalid_key",
+    "seed_change_invalid_port",
+    "seed_change_invalid_reference",
+    "seed_change_invalid_repository_url",
+    "seed_change_invalid_resource_ref",
+    "seed_change_invalid_url",
+    "seed_change_invalid_url_path",
+    "seed_change_invalid_yaml",
+    "seed_change_item_exists",
+    "seed_change_item_missing",
+    "seed_change_key_list_required",
+    "seed_change_lifecycle_metadata_missing",
+    "seed_change_local_ignore_unverified",
+    "seed_change_local_not_ignored",
+    "seed_change_local_scope_forbidden",
+    "seed_change_lock_directory_invalid",
+    "seed_change_nested_mapping_missing",
+    "seed_change_no_changes",
+    "seed_change_operation_forbidden",
+    "seed_change_operation_in_progress",
+    "seed_change_operation_invalid",
+    "seed_change_operations_required",
+    "seed_change_path_forbidden",
+    "seed_change_path_invalid",
+    "seed_change_path_list_required",
+    "seed_change_plan_expired",
+    "seed_change_plan_invalid",
+    "seed_change_plan_not_found",
+    "seed_change_private_plan_required",
+    "seed_change_project_conflict",
+    "seed_change_project_not_editable",
+    "seed_change_projection_conflict",
+    "seed_change_proposed_projection_invalid",
+    "seed_change_readback_failed",
+    "seed_change_recovery_required",
+    "seed_change_relative_path_required",
+    "seed_change_rolled_back",
+    "seed_change_schema_invalid",
+    "seed_change_sensitive_or_long_text_forbidden",
+    "seed_change_source_unavailable",
+    "seed_change_symlink_forbidden",
+    "seed_change_target_missing",
+    "seed_change_text_list_required",
+    "seed_change_validation_failed",
+    "seed_change_value_type_forbidden",
+    "seed_change_values_required",
+    "seed_change_yaml_mapping_required",
+    "seed_code_source_binding_missing",
+    "seed_code_source_missing",
+    "seed_code_source_origin_invalid",
+    "seed_code_source_referenced_by_component",
+    "seed_component_adopt_directory_required",
+    "seed_component_bare_repository_unsupported",
+    "seed_component_binding_identity_legacy",
+    "seed_component_branch_roles_overlap",
+    "seed_component_clone_directory_conflict",
+    "seed_component_clone_failed",
+    "seed_component_code_source_missing",
+    "seed_component_code_source_repository_mismatch",
+    "seed_component_command_credential_forbidden",
+    "seed_component_command_cwd_invalid",
+    "seed_component_command_invalid",
+    "seed_component_command_mode_invalid",
+    "seed_component_commands_invalid",
+    "seed_component_confirmation_required",
+    "seed_component_descriptor_conflict",
+    "seed_component_descriptor_identity_conflict",
+    "seed_component_descriptor_invalid",
+    "seed_component_descriptor_mismatch",
+    "seed_component_descriptor_missing",
+    "seed_component_descriptor_type_difference",
+    "seed_component_directory_missing",
+    "seed_component_embedded_source_fields_forbidden",
+    "seed_component_enable_requires_initialized_directory",
+    "seed_component_enable_source_not_ready",
+    "seed_component_engineering_directory_missing",
+    "seed_component_exists",
+    "seed_component_external_git_required",
+    "seed_component_external_source_required",
+    "seed_component_file_unavailable",
+    "seed_component_git_inspection_failed",
+    "seed_component_governance_action_invalid",
+    "seed_component_identity_conflict",
+    "seed_component_init_target_exists_use_adopt",
+    "seed_component_key_duplicate",
+    "seed_component_key_invalid",
+    "seed_component_metadata_fields_invalid",
+    "seed_component_missing",
+    "seed_component_module_scope_forbidden",
+    "seed_component_name_invalid",
+    "seed_component_network_cancel_unsupported",
+    "seed_component_network_cancelled",
+    "seed_component_network_interrupted",
+    "seed_component_network_profile_requires_host",
+    "seed_component_network_timeout",
+    "seed_component_network_unavailable",
+    "seed_component_operation_failed",
+    "seed_component_path_ambiguous",
+    "seed_component_path_base_invalid",
+    "seed_component_path_invalid",
+    "seed_component_path_must_be_under_code",
+    "seed_component_payload_invalid",
+    "seed_component_private_plan_required",
+    "seed_component_project_not_editable",
+    "seed_component_project_required",
+    "seed_component_reference_registry_invalid",
+    "seed_component_reference_registry_limit",
+    "seed_component_reference_scan_incomplete",
+    "seed_component_reference_source_invalid",
+    "seed_component_referenced_by_module",
+    "seed_component_references_block_removal",
+    "seed_component_remote_refresh_failed",
+    "seed_component_repository_url_invalid",
+    "seed_component_revision_conflict",
+    "seed_component_runtime_identity_conflict",
+    "seed_component_runtime_shared_declaration_required",
+    "seed_component_scope_invalid",
+    "seed_component_shared_source_fields_forbidden",
+    "seed_component_source_already_bound",
+    "seed_component_source_binding_invalid",
+    "seed_component_source_binding_missing",
+    "seed_component_source_binding_orphan",
+    "seed_component_source_binding_ref_mismatch",
+    "seed_component_source_binding_repository_mismatch",
+    "seed_component_source_bindings_invalid",
+    "seed_component_source_customer_mirror_forbidden",
+    "seed_component_source_directory_missing",
+    "seed_component_source_directory_must_be_git_root",
+    "seed_component_source_directory_symlink_forbidden",
+    "seed_component_source_invalid",
+    "seed_component_source_mode_invalid",
+    "seed_component_source_origin_invalid",
+    "seed_component_source_project_path_must_be_git_ignored",
+    "seed_component_source_ref_mismatch",
+    "seed_component_source_registry_entry_missing",
+    "seed_component_source_repository_mismatch",
+    "seed_component_source_root_missing",
+    "seed_component_source_subpath_missing",
+    "seed_component_source_unbound",
+    "seed_component_source_uri_invalid",
+    "seed_component_state_unchanged",
+    "seed_component_submodule_unsupported",
+    "seed_component_subproject_missing",
+    "seed_component_symlink_forbidden",
+    "seed_component_type_invalid",
+    "seed_component_uses_shared_code_source",
+    "seed_component_worktree_conflict",
+    "seed_component_worktree_references_changed",
+    "seed_configuration_complex_key",
+    "seed_configuration_component_refs_invalid",
+    "seed_configuration_credential_binding_required",
+    "seed_configuration_declarations_invalid",
+    "seed_configuration_detached_worktree_readonly",
+    "seed_configuration_duplicate_or_complex_key",
+    "seed_configuration_effect_not_loaded",
+    "seed_configuration_effect_not_persisted",
+    "seed_configuration_effect_operation_required",
+    "seed_configuration_effect_stale",
+    "seed_configuration_effect_value_unavailable",
+    "seed_configuration_expression_readonly",
+    "seed_configuration_field_missing",
+    "seed_configuration_field_readonly",
+    "seed_configuration_file_missing",
+    "seed_configuration_file_readonly",
+    "seed_configuration_file_unavailable",
+    "seed_configuration_format_unsupported",
+    "seed_configuration_identity_invalid",
+    "seed_configuration_insert_unsupported",
+    "seed_configuration_line_syntax_unsupported",
+    "seed_configuration_list_format_unsupported",
+    "seed_configuration_literal_root_required",
+    "seed_configuration_merge_strategy_invalid",
+    "seed_configuration_module_prelude_unsupported",
+    "seed_configuration_multiline_unsupported",
+    "seed_configuration_observer_local_endpoint_required",
+    "seed_configuration_observer_not_declared",
+    "seed_configuration_observer_response_invalid",
+    "seed_configuration_observer_unavailable",
+    "seed_configuration_parse_failed",
+    "seed_configuration_patch_ambiguous",
+    "seed_configuration_patch_required",
+    "seed_configuration_path_forbidden",
+    "seed_configuration_path_not_allowed",
+    "seed_configuration_readback_failed",
+    "seed_configuration_remove_unsupported",
+    "seed_configuration_reset_requires_inheritance",
+    "seed_configuration_runtime_index_invalid",
+    "seed_configuration_runtime_index_unavailable",
+    "seed_configuration_selector_invalid",
+    "seed_configuration_source_scope_invalid",
+    "seed_configuration_source_write_scope_required",
+    "seed_configuration_sources_invalid",
+    "seed_configuration_target_invalid",
+    "seed_configuration_trailing_code_unsupported",
+    "seed_configuration_value_length_invalid",
+    "seed_configuration_value_not_allowed",
+    "seed_configuration_value_out_of_range",
+    "seed_configuration_value_schema_invalid",
+    "seed_configuration_value_type_invalid",
+    "seed_configuration_write_source_invalid",
+    "seed_configuration_yaml_alias_unsupported",
+    "seed_default_subproject_remove_forbidden",
+    "seed_deployment_target_environment_role_invalid",
+    "seed_deployment_target_missing",
+    "seed_deployment_target_production_approval_required",
+    "seed_deployment_target_scope_empty",
+    "seed_deployment_target_scope_mode_invalid",
+    "seed_project_required",
+    "seed_repair_manual_resolution_required",
+    "seed_repair_migration_required",
+    "seed_repair_not_required",
+    "seed_repair_version_mismatch",
+    "seed_source_invalid_yaml",
+    "seed_source_mapping_required",
+    "seed_source_missing",
+    "seed_source_outside_project",
+    "seed_source_registry_already_consolidated",
+    "seed_source_registry_ambiguous_existing_sources",
+    "seed_source_registry_binding_conflict",
+    "seed_source_symlink_forbidden",
+    "seed_source_unavailable",
+    "seed_subproject_referenced_by_component"
+  ],
+  "declaration_schema": {
+    "type": "object",
+    "required": [
+      "items"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "source_write_paths": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "items": {
+        "type": "array",
+        "maxItems": 200,
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "format",
+            "selector"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,159}$"
+            },
+            "label": {
+              "type": "string"
+            },
+            "category": {
+              "type": "string"
+            },
+            "format": {
+              "type": "string",
+              "description": "New or changed declarations must use configuration_formats. Existing unsupported declarations may roundtrip unchanged, including private extensions."
+            },
+            "selector": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": [
+                      "string",
+                      "integer"
+                    ]
+                  }
+                }
+              ]
+            },
+            "target": {
+              "$ref": "#/$defs/target"
+            },
+            "sources": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": {
+                "$ref": "#/$defs/target"
+              }
+            },
+            "value_schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "enum": [
+                    "string",
+                    "integer",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array"
+                  ]
+                },
+                "enum": {
+                  "type": "array",
+                  "maxItems": 100
+                },
+                "minimum": {
+                  "type": "number"
+                },
+                "maximum": {
+                  "type": "number"
+                },
+                "maxLength": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 20000
+                },
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "string",
+                        "integer",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "minItems": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                },
+                "maxItems": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                }
+              }
+            },
+            "write_source": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "merge_strategy": {
+              "enum": [
+                "first_match",
+                "last_wins"
+              ]
+            },
+            "scope": {
+              "type": "string"
+            },
+            "environment": {
+              "type": "string"
+            },
+            "effect": {
+              "type": "string"
+            },
+            "sensitive": {
+              "type": "boolean"
+            },
+            "editable": {
+              "type": "boolean"
+            },
+            "runtime_index": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": false,
+              "required": [
+                "app_key",
+                "field",
+                "scope"
+              ],
+              "properties": {
+                "app_key": {
+                  "type": "string"
+                },
+                "field": {
+                  "enum": [
+                    "local_url",
+                    "local_test_entry",
+                    "api_base_path",
+                    "healthcheck_path",
+                    "test_url"
+                  ]
+                },
+                "scope": {
+                  "enum": [
+                    "shared",
+                    "local"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "observer_app_key": {
+        "type": "string"
+      },
+      "component_refs": {
+        "type": "array",
+        "maxItems": 200,
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,159}$"
+        },
+        "description": "Registered component keys only. These explicit dependencies block removal until cleared."
+      }
+    }
+  },
+  "$defs": {
+    "target": {
+      "type": "object",
+      "required": [
+        "root_ref",
+        "relative_path"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "root_ref": {
+          "enum": [
+            "engineering",
+            "source",
+            "governance"
+          ]
+        },
+        "relative_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "configuration_list_formats": [
+    "yaml",
+    "json",
+    "jsonc",
+    "php",
+    "javascript"
+  ],
+  "configuration_list_semantics": "replace_whole_flat_scalar_list; comment-bearing or dynamic lists are read-only",
+  "worktree_reference_scope": "explicit_registered_local_projects; CLI_current_project; revalidate_before_confirm",
+  "configuration_observer": {
+    "schema": "mawflow.component_configuration.observation.v1",
+    "transport": "explicit GET of registered same-component loopback HTTP health endpoint; no redirects or credentials",
+    "evidence": [
+      "operation_id",
+      "persisted_at",
+      "instance_id",
+      "applied_at",
+      "verified_at"
+    ],
+    "response_required": [
+      "schema",
+      "instance_id",
+      "loaded_at",
+      "configuration"
+    ],
+    "verification": "typed values match saved configuration; loaded_at >= persisted_at; nonempty application checks all pass",
+    "does_not_execute_commands": true
+  },
+  "plan_review": {
+    "risk_levels": [
+      "low",
+      "medium",
+      "high"
+    ],
+    "commands": "masked command text, execution mode and logical cwd",
+    "declarations": "field selector, format, ordered logical targets and write_source",
+    "source_write_paths": "explicit independent source write scope",
+    "execution_on_save": false
+  },
+  "local_source_context": {
+    "git_access_profile_ref": "logical device-local profile reference; no credential value or route address",
+    "host_git_access": "optional Host-owned local metadata facet; authentication, commit identity and routing are distinct; reading never probes a remote"
+  },
+  "configuration_dependencies": {
+    "field": "configuration.component_refs",
+    "type": "array of registered component keys",
+    "maximum_items": 200,
+    "removal": "blocking; explicit dependency editor; revalidate on confirm",
+    "discovery": "registered governance descriptors only; never infer from app_key or business literals"
+  },
+  "project_git_policy": {
+    "source": ".maw/project-lifecycle.yaml",
+    "fields": [
+      "development_integration",
+      "formal_release"
+    ],
+    "overlap": "advisory_only; no implicit branch or policy changes"
+  },
+  "unsupported_configuration_formats": "per-field readonly; preserve unknown declarations and extensions while editing supported fields",
+  "host_adapter_capability_errors": [
+    "seed_component_governance_capability_unavailable",
+    "seed_project_init_capability_unavailable",
+    "seed_template_source_capability_unavailable",
+    "seed_project_hydration_capability_unavailable",
+    "seed_migration_capability_unavailable"
+  ]
+}

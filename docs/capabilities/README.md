@@ -22,6 +22,8 @@ read_contract:
 
 # 公共能力索引
 
+- [Seed 组件治理](seed-component-governance.md)：开发候选的独立详情、业务配置、Git 来源和受控写入；完整验收状态单独记录。
+
 本目录保存公共能力的人类可读说明。机器可读索引在 `.maw/capabilities.yaml`。
 
 公共能力包括但不限于：

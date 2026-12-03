@@ -10,7 +10,6 @@ import stat
 import subprocess
 import tempfile
 from typing import Any
-from urllib.parse import urlsplit
 
 import yaml
 
@@ -20,7 +19,6 @@ from .compiler import compile_project_definition
 
 
 KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,159}$")
-SCP_REPOSITORY_PATTERN = re.compile(r"^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+):([^?#\s]+)$")
 MAX_TEXT_LENGTH = 200
 
 
@@ -132,7 +130,7 @@ def _file_write(root: Path, source_ref: str, proposed: str) -> dict[str, Any]:
     if path.exists():
         if not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
             raise ValueError("seed_component_file_unavailable")
-        original = path.read_text(encoding="utf-8")
+        original = path.read_bytes().decode("utf-8")
         mode = stat.S_IMODE(path.stat().st_mode)
         existed = True
     else:
@@ -199,19 +197,8 @@ def _source_mode(value: str) -> str:
 
 
 def _repository_identity(value: str) -> str:
-    text = value.strip()
-    scp = SCP_REPOSITORY_PATTERN.fullmatch(text) if "://" not in text else None
-    if scp:
-        host, repository_path = scp.group(1), scp.group(2)
-    else:
-        parsed = urlsplit(text)
-        host, repository_path = str(parsed.hostname or ""), parsed.path
-    normalized_path = repository_path.strip("/")
-    if normalized_path.endswith(".git"):
-        normalized_path = normalized_path[:-4]
-    if not host or not normalized_path:
-        raise ValueError("seed_component_repository_url_invalid")
-    return f"{host.lower()}/{normalized_path}"
+    from .repository_identity import repository_identity
+    return repository_identity(value)
 
 
 def _git_output(directory: Path, *args: str) -> str:
@@ -222,6 +209,7 @@ def _git_output(directory: Path, *args: str) -> str:
             capture_output=True,
             text=True,
             timeout=5,
+            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError("seed_component_git_inspection_failed") from exc
@@ -237,8 +225,8 @@ def _validate_external_directory(
     repository_subpath: str = "",
     project_root: Path | None = None,
 ) -> tuple[Path, str]:
-    candidate = Path(directory_path).expanduser()
-    if candidate.is_symlink():
+    candidate = Path(directory_path).expanduser().absolute()
+    if any(p.is_symlink() for p in (candidate, *candidate.parents)):
         raise ValueError("seed_component_source_directory_symlink_forbidden")
     try:
         directory = candidate.resolve(strict=True)
@@ -246,15 +234,36 @@ def _validate_external_directory(
         raise ValueError("seed_component_source_directory_missing") from exc
     if not directory.is_dir():
         raise ValueError("seed_component_source_directory_missing")
+    if _git_output(directory, "rev-parse", "--is-bare-repository") == "true":
+        raise ValueError("seed_component_bare_repository_unsupported")
     git_root = Path(_git_output(directory, "rev-parse", "--show-toplevel")).resolve(strict=True)
     if git_root != directory:
         raise ValueError("seed_component_source_directory_must_be_git_root")
+    if _git_output(directory, "rev-parse", "--show-superproject-working-tree"):
+        raise ValueError("seed_component_submodule_unsupported")
     if project_root is not None:
         try:
             directory.relative_to(project_root)
         except ValueError:
             pass
         else:
+            from .component_governance import _reference_documents
+            projection = compile_project_definition(project_root)
+            configs = projection["configs"]
+            protected = []
+            for component in configs.get(".maw/components.yaml", {}).get("components", []):
+                mirror = component.get("customer_code_mirror") or {}
+                if mirror.get("forbid_nested_git_metadata") is True:
+                    protected.append(mirror.get("visible_path") or component.get("path"))
+            for document in _reference_documents({"root": project_root, "projection": projection}).values():
+                mapped = document.get("external_mapped") or {}
+                for mapping in (mapped.get("components") or {}).values():
+                    if (mapped.get("component_git_metadata_policy") == "plain_directory_no_nested_git"
+                            or (mapping.get("sync") or {}).get("forbid_nested_git_repository") is True):
+                        protected.append(mapping.get("internal_path"))
+            for relative in protected:
+                if relative and directory.is_relative_to((project_root / str(relative)).resolve()):
+                    raise ValueError("seed_component_source_customer_mirror_forbidden")
             outer = subprocess.run(
                 ["git", "-C", str(project_root), "rev-parse", "--show-toplevel"],
                 check=False,
@@ -276,8 +285,8 @@ def _validate_external_directory(
     if _repository_identity(remote_url) != expected_identity:
         raise ValueError("seed_component_source_repository_mismatch")
     if repository_subpath:
-        subpath = Path(repository_subpath)
-        if subpath.is_absolute() or ".." in subpath.parts or not (directory / subpath).is_dir():
+        from .file_transactions import bounded_path
+        if not bounded_path(directory, repository_subpath).is_dir():
             raise ValueError("seed_component_source_subpath_missing")
     return directory, expected_identity
 
@@ -294,27 +303,11 @@ def _external_source(component_key: str, component: dict[str, Any]) -> dict[str,
     return source
 
 
-def _reference_hit(payload: Any, component_key: str, parent_key: str = "") -> bool:
-    if isinstance(payload, dict):
-        return any(_reference_hit(value, component_key, str(key)) for key, value in payload.items())
-    if isinstance(payload, list):
-        if "component" in parent_key or parent_key in {"app_keys", "apps"}:
-            return component_key in {str(item) for item in payload if not isinstance(item, (dict, list))}
-        return any(_reference_hit(item, component_key, parent_key) for item in payload)
-    return ("component" in parent_key or parent_key in {"app_key", "app_ref"}) and str(payload) == component_key
-
-
 def _assert_optional_component_references_clear(root: Path, component_key: str) -> None:
-    for source_ref in (".maw/releases.yaml", ".maw/repositories.yaml"):
-        path = root / source_ref
-        if not path.is_file() or path.is_symlink():
-            continue
-        try:
-            payload = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, yaml.YAMLError) as exc:
-            raise ValueError("seed_component_reference_source_invalid") from exc
-        if _reference_hit(payload, component_key):
-            raise ValueError(f"seed_component_referenced_by_{Path(source_ref).stem.lstrip('.')}")
+    from .component_governance import _component_context, component_references
+    context = _component_context(root, component_key)
+    if any(item["blocking"] and item["kind"] != "module" for item in component_references(context)):
+        raise ValueError("seed_component_references_block_removal")
 
 
 def plan_component_init(
@@ -628,8 +621,15 @@ def plan_component_remove(root: Path | str, *, key: str) -> tuple[dict[str, Any]
         raise ValueError("seed_component_referenced_by_module")
     operations: list[dict[str, Any]] = []
     apps = projection.get("configs", {}).get(".maw/app-runtime.yaml", {}).get("app_runtime", {}).get("apps", {})
+    from .file_transactions import bounded_path, read_text
+    local_runtime = bounded_path(project_root, catalog()["targets"]["runtime_app"]["local_source"])
+    local_text, _, local_exists = read_text(local_runtime)
+    local_data = yaml.safe_load(local_text) if local_exists else {}
+    local_apps = (local_data or {}).get("app_runtime", {}).get("apps", {}) or {}
     for app_key, app in (apps.items() if isinstance(apps, dict) else []):
         if isinstance(app, dict) and app.get("component_ref") == component_key:
+            if app_key in local_apps:
+                operations.append({"op": "runtime.app.remove", "key": str(app_key), "scope": "local", "values": {}})
             operations.append(
                 {"op": "runtime.app.remove", "key": str(app_key), "scope": "shared", "values": {}}
             )
@@ -736,41 +736,12 @@ def apply_component_plan(
     file_writes = plan.get("private_file_writes")
     if not isinstance(seed_plan, dict) or not isinstance(file_writes, list):
         raise ValueError("seed_component_private_plan_required")
-    component_backup = Path(backup_root).expanduser().resolve() / f"{plan['plan_key']}-component-files"
-    component_backup.mkdir(parents=True, exist_ok=False)
-    written: list[Path] = []
-    try:
-        for write in file_writes:
-            path = project_root / str(write["source_ref"])
-            if path.is_symlink():
-                raise ValueError("seed_component_symlink_forbidden")
-            exists = path.exists()
-            current = path.read_text(encoding="utf-8") if exists and path.is_file() else ""
-            if exists != bool(write["existed"]) or _hash(current) != write["expected_hash"]:
-                raise ValueError("seed_component_file_conflict")
-            if exists:
-                backup = component_backup / str(write["source_ref"])
-                _atomic_write(backup, current, 0o600)
-            _atomic_write(path, str(write["proposed_text"]), int(write["mode"]))
-            written.append(path)
-        result = apply_change_plan(
-            project_root,
-            seed_plan,
-            confirmation,
-            backup_root=backup_root,
-        )
-    except Exception:
-        for write in reversed(file_writes):
-            path = project_root / str(write["source_ref"])
-            if write["existed"]:
-                _atomic_write(path, str(write["original_text"]), int(write["mode"]))
-            elif path.exists():
-                path.unlink()
-        for directory in sorted({path.parent for path in written}, key=lambda item: len(item.parts), reverse=True):
-            if directory != project_root and directory.exists() and not any(directory.iterdir()):
-                directory.rmdir()
-        shutil.rmtree(component_backup, ignore_errors=True)
-        raise
+    # Descriptors and registry files share the same preflight, locks and journal.
+    # This avoids writing component files before checking the registry revision.
+    combined = {**seed_plan, "private_writes": [
+        *seed_plan.get("private_writes", []), *file_writes,
+    ]}
+    result = apply_change_plan(project_root, combined, confirmation, backup_root=backup_root)
     return {
         "schema": "mawflow.component_apply_result.v1",
         "status": "applied",

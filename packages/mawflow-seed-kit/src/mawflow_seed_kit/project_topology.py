@@ -175,9 +175,8 @@ def plan_code_source_upsert(
     projection = compile_project_definition(project_root)
     source_key = _key(key, "seed_code_source_key_invalid")
     _repository_identity(repository_url)
-    for existing_key, source in _code_sources(projection).items():
-        if existing_key != source_key and _repository_identity(str(source.get("repository_url") or "")) == _repository_identity(repository_url):
-            raise ValueError("seed_code_source_repository_duplicate")
+    # A source identity owns its device binding. Equal remotes may deliberately
+    # use different worktrees, branches, credentials or component scopes.
     return _change(
         project_root,
         projection,
@@ -424,6 +423,9 @@ def plan_source_registry_consolidation(root: Path | str) -> tuple[dict[str, Any]
     projection = compile_project_definition(project_root)
     components = _components(projection)
     registry = _code_sources(projection)
+    identities = [_repository_identity(str(source.get("repository_url") or "")) for source in registry.values()]
+    if len(identities) != len(set(identities)):
+        raise ValueError("seed_source_registry_ambiguous_existing_sources")
     identity_to_key = {
         _repository_identity(str(source.get("repository_url") or "")): key
         for key, source in registry.items()
@@ -439,6 +441,7 @@ def plan_source_registry_consolidation(root: Path | str) -> tuple[dict[str, Any]
     if not legacy_groups:
         raise ValueError("seed_source_registry_already_consolidated")
     legacy_bindings = _legacy_bindings(projection)
+    canonical_bindings = _code_source_bindings(projection)
     operations: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
     migrations: list[dict[str, Any]] = []
@@ -466,12 +469,15 @@ def plan_source_registry_consolidation(root: Path | str) -> tuple[dict[str, Any]
             for component_key, _, _ in group
             if component_key in legacy_bindings
         ]
-        binding_paths = {str(binding.get("directory_path") or "") for _, binding in bindings}
-        if len(binding_paths) > 1:
+        canonical = canonical_bindings.get(source_key)
+        candidates = [binding for _, binding in bindings] + ([canonical] if canonical else [])
+        binding_choices = {(str(binding.get("directory_path") or ""), str(binding.get("git_access_profile_ref") or ""))
+                           for binding in candidates}
+        if len(binding_choices) > 1:
             conflicts.append({
                 "repository_identity": identity,
                 "component_keys": [item[0] for item in bindings],
-                "reason": "multiple_local_git_roots",
+                "reason": "different_local_bindings",
             })
             continue
         for component_key, _, source in group:
@@ -486,7 +492,7 @@ def plan_source_registry_consolidation(root: Path | str) -> tuple[dict[str, Any]
                     "source.default_branch": "",
                 },
             })
-        if bindings:
+        if bindings and not canonical:
             binding = bindings[0][1]
             operations.append({
                 "op": "code_source_binding.upsert",
@@ -501,16 +507,16 @@ def plan_source_registry_consolidation(root: Path | str) -> tuple[dict[str, Any]
                     "bound_at": str(binding.get("bound_at") or datetime.now(timezone.utc).isoformat()),
                 },
             })
-            for component_key, _ in bindings:
-                operations.append({"op": "component_source_binding.remove", "key": component_key, "scope": "local", "values": {}})
+        for component_key, _ in bindings:
+            operations.append({"op": "component_source_binding.remove", "key": component_key, "scope": "local", "values": {}})
         migrations.append({
             "code_source_key": source_key,
             "repository_identity": identity,
             "component_keys": [item[0] for item in group],
-            "binding_reused": bool(bindings),
+            "binding_reused": bool(candidates),
         })
     if conflicts:
-        raise ValueError("seed_source_registry_binding_conflict:" + ",".join(item["repository_identity"] for item in conflicts))
+        raise ValueError("seed_source_registry_binding_conflict")
     public, private = _change(project_root, projection, operations, "将组件级外部 Git 声明归并为共享代码源")
     public["consolidation"] = {"migrations": migrations, "source_directories_moved": False}
     private["consolidation"] = public["consolidation"]

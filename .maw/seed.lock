@@ -1,11 +1,11 @@
 schema: mawflow.seed_lock.v2
 contract_version: 2
-contract_fingerprint: sha256:077044cce609562b1b6ab630564cc688536eb451a6575272fcc993e3f113402a
-seed_version: 2.17.2
+contract_fingerprint: sha256:58426102326b8dc72b7ab6867b4279e2b883473fb9d248fb243e971b483e3900
+seed_version: 2.18.0
 profile: seed-development
 source:
   kind: seed_development_repository
   repository: maw-project-template
 bom:
-  kit: mawflow-seed-kit==2.17.2
+  kit: mawflow-seed-kit==2.18.0
   contract: seed-contract-v2

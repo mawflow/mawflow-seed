@@ -11,6 +11,9 @@ from .components import (
     plan_component_state,
 )
 from .changes import apply_change_plan, plan_change_set, plan_contract_repair
+from .component_governance import inspect_component_governance, resolve_component_uri
+from .component_configuration import plan_component_governance
+from .governance_service import ComponentGovernanceService, plan_governance_operation
 from .migration import apply_migration_plan, plan_migration, rollback_migration
 from .project_topology import (
     apply_topology_plan,
@@ -31,6 +34,11 @@ from .script_contract import public_script_contract, script_contract
 from .template import materialize_project
 
 __all__ = [
+    "ComponentGovernanceService",
+    "inspect_component_governance",
+    "resolve_component_uri",
+    "plan_component_governance",
+    "plan_governance_operation",
     "CONTRACT_VERSION",
     "SEED_VERSION",
     "apply_change_plan",
@@ -71,4 +79,4 @@ __all__ = [
     "script_contract",
 ]
 
-__version__ = "2.17.2"
+__version__ = "2.18.0"

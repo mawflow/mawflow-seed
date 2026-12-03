@@ -87,7 +87,7 @@ def _scalar_text(value: object) -> str:
         return "null"
     if isinstance(value, int):
         return str(value)
-    if isinstance(value, list):
+    if isinstance(value, (list, dict)):
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     raise ValueError("seed_change_value_type_forbidden")
 
@@ -137,7 +137,7 @@ def _read(root: Path, source_ref: str, skeleton: str) -> tuple[str, int, bool]:
     resolved.relative_to(root)
     if not resolved.is_file() or resolved.stat().st_size > 2 * 1024 * 1024:
         raise ValueError("seed_change_source_unavailable")
-    return resolved.read_text(encoding="utf-8", errors="strict"), stat.S_IMODE(resolved.stat().st_mode), True
+    return resolved.read_bytes().decode("utf-8", errors="strict"), stat.S_IMODE(resolved.stat().st_mode), True
 
 
 def _require_ignored(root: Path, source_ref: str) -> None:
@@ -493,8 +493,15 @@ def _remove_mapping_entry(text: str, mapping: MappingNode, key: str) -> str:
     if following:
         after = text.rfind("\n", 0, following[0]) + 1
     else:
-        line_end = text.find("\n", value_node.end_mark.index)
-        after = len(text) if line_end < 0 else line_end + 1
+        # A block mapping ends at the NEXT sibling token, not at the end of
+        # its own last line. Advancing again would delete a following root key.
+        end = value_node.end_mark.index
+        end_line_start = text.rfind("\n", 0, end) + 1
+        if not text[end_line_start:end].strip():
+            after = end_line_start
+        else:
+            line_end = text.find("\n", end)
+            after = len(text) if line_end < 0 else line_end + 1
     if len(mapping.value) == 1:
         parent_line_end = line_start - 1
         parent_line_start = text.rfind("\n", 0, parent_line_end) + 1
@@ -687,6 +694,8 @@ def _assert_component_unreferenced(root: Path, texts: dict[str, str], key: str) 
         raise ValueError("seed_change_component_referenced_by_module")
     if any(isinstance(item, dict) and item.get("component_ref") == key for item in apps.values()):
         raise ValueError("seed_change_component_referenced_by_runtime")
+    from .components import _assert_optional_component_references_clear
+    _assert_optional_component_references_clear(root, key)
 
 
 def _plan_change_set(
@@ -748,7 +757,10 @@ def _plan_change_set(
         "expires_at": (now + timedelta(minutes=30)).isoformat(),
         "trust_boundary": {"arbitrary_paths_writable": False, "credential_values_accepted": False, "full_configs_returned": False},
     }
-    return public, {**public, "private_writes": private_writes}
+    from .component_governance import _component_context, governance_guard
+    removal_guards = [governance_guard(_component_context(project_root, str(op["key"])))
+                      for op in operations if op.get("op") == "component.remove"]
+    return public, {**public, "private_writes": private_writes, "component_removal_guards": removal_guards}
 
 
 def plan_change_set(
@@ -923,77 +935,87 @@ def plan_contract_repair(
     return public, private
 
 
-def apply_change_plan(root: Path | str, plan: dict[str, Any], confirmation: str, *, backup_root: Path | str) -> dict[str, Any]:
+def _apply_change_plan_locked(root: Path | str, plan: dict[str, Any], confirmation: str, *, backup_root: Path | str) -> dict[str, Any]:
+    from .file_transactions import apply_file_transaction
+
     project_root = Path(root).expanduser().resolve(strict=True)
     if confirmation != plan.get("confirmation_required"):
         raise ValueError("seed_change_confirmation_required")
-    try:
-        expires = datetime.fromisoformat(str(plan.get("expires_at") or ""))
-    except ValueError as exc:
-        raise ValueError("seed_change_plan_invalid") from exc
-    if datetime.now(timezone.utc) >= expires:
-        raise ValueError("seed_change_plan_expired")
-    current = compile_project_definition(project_root)
-    if current["fingerprint"] != plan.get("base_projection_fingerprint"):
-        raise ValueError("seed_change_projection_conflict")
     private_writes = plan.get("private_writes")
     if not isinstance(private_writes, list) or not private_writes:
         raise ValueError("seed_change_private_plan_required")
-    backup_dir = Path(backup_root).expanduser().resolve() / str(plan["plan_key"])
-    backup_dir.mkdir(parents=True, exist_ok=False)
-    written: list[Path] = []
-    try:
-        for write in private_writes:
-            source_ref = str(write["source_ref"])
-            path = project_root / source_ref
-            current_text, _, exists = _read(project_root, source_ref, str(write["original_text"]) if not write["existed"] else "")
-            if exists != bool(write["existed"]) or _hash(current_text) != write["expected_hash"]:
-                raise ValueError("seed_change_config_conflict")
-            backup_path = backup_dir / source_ref
-            backup_path.parent.mkdir(parents=True, exist_ok=True)
-            _atomic_write(backup_path, current_text, 0o600)
-            _atomic_write(path, str(write["proposed_text"]), int(write["mode"]) or 0o600)
-            if path.read_text(encoding="utf-8") != write["proposed_text"]:
-                raise ValueError("seed_change_readback_failed")
-            written.append(path)
+
+    def preflight() -> None:
+        try:
+            expires = datetime.fromisoformat(str(plan.get("expires_at") or ""))
+        except ValueError as exc:
+            raise ValueError("seed_change_plan_invalid") from exc
+        if expires.tzinfo is None or datetime.now(timezone.utc) >= expires:
+            raise ValueError("seed_change_plan_expired")
+        if plan.get("base_contract_fingerprint") != contract_fingerprint():
+            raise ValueError("seed_change_contract_conflict")
+        current = compile_project_definition(project_root)
+        if current["fingerprint"] != plan.get("base_projection_fingerprint"):
+            raise ValueError("seed_change_projection_conflict")
+        if plan.get("governance_guard"):
+            from .component_governance import verify_governance_guard
+            verify_governance_guard(project_root, plan["governance_guard"])
+        for guard in plan.get("component_removal_guards", []):
+            from .component_governance import verify_governance_guard
+            verify_governance_guard(project_root, guard)
+
+    # Keep any binding audit containing machine-local paths private.
+    local_record = any(operation.get("scope") == "local" for operation in plan["operations"])
+    record_directory = ".local/maw/changes" if local_record else ".maw/changes"
+
+    def validate() -> dict[str, Any]:
         projection = compile_project_definition(project_root)
         if projection["status"] != "ready":
             raise ValueError("seed_change_validation_failed")
         change_key = f"seed-change-{secrets.token_hex(10)}"
-        # Local bindings contain machine paths and must not become shared audit text.
-        local_record = any(operation.get("scope") == "local" for operation in plan["operations"])
-        record_directory = ".local/maw/changes" if local_record else ".maw/changes"
-        record_path = project_root / record_directory / f"{change_key}.yaml"
-        record = {
-            "schema": "mawflow.seed_change_record.v2",
-            "change_key": change_key,
-            "plan_key": plan["plan_key"],
-            "reason": plan.get("reason", ""),
-            "risk": plan.get("risk", "high"),
-            "operations": plan["operations"],
-            "previous_projection_fingerprint": plan["base_projection_fingerprint"],
-            "projection_fingerprint": projection["fingerprint"],
+        return {
+            "schema": "mawflow.seed_change_result.v2", "status": "applied",
+            "change_key": change_key, "plan_key": plan["plan_key"],
+            "record_ref": f"{record_directory}/{change_key}.yaml", "projection": projection,
+            "rollback": {"available": False, "failure_recovery_available": True, "backup_ref": f"private-backup:{plan['plan_key']}"},
             "applied_at": _utcnow(),
         }
-        _atomic_write(record_path, yaml.safe_dump(record, allow_unicode=True, sort_keys=False), 0o600 if local_record else 0o644)
-    except Exception:
-        for write in reversed(private_writes):
-            path = project_root / str(write["source_ref"])
-            if write["existed"]:
-                _atomic_write(path, str(write["original_text"]), int(write["mode"]) or 0o600)
-            else:
-                path.unlink(missing_ok=True)
-        raise
-    return {
-        "schema": "mawflow.seed_change_result.v2",
-        "status": "applied",
-        "change_key": change_key,
-        "plan_key": plan["plan_key"],
-        "record_ref": record_path.relative_to(project_root).as_posix(),
-        "projection": projection,
-        "rollback": {"available": True, "backup_ref": f"private-backup:{plan['plan_key']}"},
-        "applied_at": _utcnow(),
+
+    result = apply_file_transaction(
+        project_root, plan_key=str(plan["plan_key"]), writes=private_writes,
+        backup_root=Path(backup_root).expanduser().absolute(),
+        preflight=preflight, validate=validate,
+    )
+    # Publish the audit only after the transaction journal records a commit;
+    # retrying this same plan can repair a failed audit write without reapplying
+    # application files or claiming a rolled-back transaction was successful.
+    from .file_transactions import bounded_path
+    record = {
+        "schema": "mawflow.seed_change_record.v2", "change_key": result["change_key"],
+        "plan_key": plan["plan_key"], "reason": plan.get("reason", ""),
+        "risk": plan.get("risk", "high"), "operations": plan["operations"],
+        "previous_projection_fingerprint": plan["base_projection_fingerprint"],
+        "projection_fingerprint": result["projection"]["fingerprint"], "applied_at": result["applied_at"],
     }
+    try:
+        record_path = bounded_path(project_root, result["record_ref"])
+        rendered = yaml.safe_dump(record, allow_unicode=True, sort_keys=False)
+        if record_path.exists() and record_path.read_text(encoding="utf-8") != rendered:
+            raise ValueError("seed_change_audit_conflict")
+        if not record_path.exists():
+            _atomic_write(record_path, rendered, 0o600 if local_record else 0o644)
+        return {**result, "audit_status": "recorded"}
+    except (OSError, ValueError):
+        return {**result, "audit_status": "pending", "audit_error": "seed_change_audit_write_failed"}
+
+
+def apply_change_plan(root: Path | str, plan: dict[str, Any], confirmation: str, *, backup_root: Path | str) -> dict[str, Any]:
+    from .file_transactions import _lock
+    project_root = Path(root).expanduser().resolve(strict=True)
+    # Configuration edits and source rebindings share the project authorization
+    # lock. Per-physical-file locks still arbitrate writers from other projects.
+    with _lock(project_root / ".maw/.seed-operation-lock"):
+        return _apply_change_plan_locked(project_root, plan, confirmation, backup_root=backup_root)
 
 
 __all__ = ["apply_change_plan", "plan_change_set", "plan_contract_repair"]

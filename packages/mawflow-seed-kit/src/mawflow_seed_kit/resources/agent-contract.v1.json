@@ -174,6 +174,17 @@
       "browser_connection": {
         "policy": "docs/ai-coding/browser-connection.md",
         "entry_selection": "user_specified_else_healthy_official",
+        "browser_selection": "user_specified_else_current_host_verified",
+        "codex_default_browser": "capability_selected",
+        "selection_guard": "current_host_surface_smoke_required",
+        "control_preference": "tab_level_first",
+        "tab_level_recovery": "documented_official_sdk_when_supported",
+        "native_control": "fallback_after_tab_level_unavailable_or_explicit_need",
+        "builtin_browser": "optional_after_current_host_smoke",
+        "native_input_concurrency": "serialized_owned_window_actions",
+        "test_plan": "docs/ai-coding/browser-test-plan.md",
+        "parallel_accounts": "verified_isolated_contexts_else_serial",
+        "upgrade_acceptance": "two_fresh_rounds_and_retained_proxy_regression",
         "custom_proxy": "confirmed_runtime_need_only",
         "js_reset_is_mcp_reload": false,
         "runtime_verified_by": "fresh_discovery_open_read_click_reload_screenshot",
@@ -201,6 +212,9 @@
       ],
       "browser_automation": [
         "docs/ai-coding/browser-connection.md"
+      ],
+      "browser_testing": [
+        "docs/ai-coding/browser-test-plan.md"
       ]
     },
     "tool_adapters": {
@@ -372,7 +386,7 @@
     {
       "id": "browser_connection_recovery",
       "severity": "required",
-      "summary": "浏览器操作先按 docs/ai-coding/browser-connection.md 读取当前工具文档；用户指定优先，否则优先健康官方入口。按加载、发现、原生连接、网络与页面分层定位，JS重置不替代MCP重连；保留官方命令、权限、可信登记与连接上下文，真实开页/点击/刷新/截图后才称恢复，本机配置不传播。"
+      "summary": "浏览器测试先验证当前宿主，用户指定优先；默认标签对象/ID级控制。统一官方CUA标签连接异常时先核对文档支持的官方SDK标签入口，正常初始化并独立预检；原生整窗仅在标签级确实不可用或明确需要原生界面时兜底。IAB只是候选；同配置账号串行，隔离实测后并行；不切换用户指定宿主，不绕过安全拒绝，不复制连接身份，本机参数不传播。"
     },
     {
       "id": "scope_client_memory_writes",

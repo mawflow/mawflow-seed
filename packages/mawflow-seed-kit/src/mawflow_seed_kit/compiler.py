@@ -22,7 +22,6 @@ CODE_SOURCE_REF_PATTERN = re.compile(r"^mawsource://code-source/[a-z0-9][a-z0-9.
 GIT_ACCESS_PROFILE_REF_PATTERN = re.compile(r"^mawgit://[A-Za-z0-9][A-Za-z0-9._/-]{0,239}$")
 RESOURCE_REF_PATTERN = re.compile(r"^mawresource://server/[A-Za-z0-9][A-Za-z0-9._/-]{0,239}$")
 ACCESS_PROFILE_REF_PATTERN = re.compile(r"^(?:mawaccess|mawresource)://[A-Za-z0-9][A-Za-z0-9._/-]{0,239}$")
-SCP_REPOSITORY_PATTERN = re.compile(r"^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+):([^?#\s]+)$")
 
 
 def _deep_merge(base: object, overlay: object) -> object:
@@ -115,32 +114,18 @@ def _absolute_path_valid(value: str) -> bool:
 
 
 def _repository_url_valid(value: str) -> bool:
-    scp = SCP_REPOSITORY_PATTERN.fullmatch(value) if "://" not in value else None
-    if scp:
-        return bool(scp.group(1) and scp.group(2).strip("/")) and ".." not in Path(scp.group(2)).parts
-    try:
-        parsed = urlsplit(value)
-        port = parsed.port
-    except ValueError:
-        return False
-    if parsed.scheme not in {"http", "https", "ssh"} or not parsed.hostname or parsed.password or parsed.query or parsed.fragment:
-        return False
-    if parsed.scheme in {"http", "https"} and parsed.username:
-        return False
-    return (port is None or 1 <= port <= 65535) and bool(parsed.path.strip("/"))
+    from .repository_identity import repository_url_valid
+    return repository_url_valid(value)
 
 
 def _repository_identity(value: str) -> str:
-    scp = SCP_REPOSITORY_PATTERN.fullmatch(value) if "://" not in value else None
-    if scp:
-        host, repository_path = scp.group(1), scp.group(2)
-    else:
-        parsed = urlsplit(value)
-        host, repository_path = str(parsed.hostname or ""), parsed.path
-    normalized_path = repository_path.strip("/")
-    if normalized_path.endswith(".git"):
-        normalized_path = normalized_path[:-4]
-    return f"{host.lower()}/{normalized_path}"
+    from .repository_identity import repository_identity
+    return repository_identity(value)
+
+
+def _binding_identity_valid(value: object, repository_url: str) -> bool:
+    from .repository_identity import legacy_repository_identity
+    return isinstance(value, str) and value in {_repository_identity(repository_url), legacy_repository_identity(repository_url)}
 
 
 def _field_value_valid(field_type: str, value: Any, definition: dict[str, Any]) -> bool:
@@ -270,7 +255,6 @@ def _validate_model(configs: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
     raw_code_sources = configs.get(".maw/code-sources.yaml", {}).get("code_sources")
     code_sources = raw_code_sources if isinstance(raw_code_sources, dict) else {}
     code_source_map: dict[str, dict[str, Any]] = {}
-    code_source_identities: dict[str, str] = {}
     if not isinstance(raw_code_sources, dict):
         issues.append(_issue("seed_code_sources_invalid", ".maw/code-sources.yaml", "code_sources 必须是映射"))
     else:
@@ -289,14 +273,6 @@ def _validate_model(configs: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
                     label=f"代码源 {key}",
                 )
             )
-            repository_url = str(source.get("repository_url") or "")
-            if _repository_url_valid(repository_url):
-                identity = _repository_identity(repository_url)
-                previous = code_source_identities.get(identity)
-                if previous is not None:
-                    issues.append(_issue("seed_code_source_repository_duplicate", ".maw/code-sources.yaml", f"代码源 {previous} 与 {key} 指向同一仓库"))
-                else:
-                    code_source_identities[identity] = key
 
     raw_components = configs.get(".maw/components.yaml", {}).get("components")
     components = raw_components if isinstance(raw_components, list) else []
@@ -429,7 +405,7 @@ def _validate_model(configs: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
             if binding.get("source_ref") != expected_ref:
                 issues.append(_issue("seed_component_source_binding_ref_mismatch", ".local/.maw/component-sources.yaml", f"源码绑定 {key} 的 source_ref 不匹配"))
             repository_url = str(source.get("repository_url") or "")
-            if _repository_url_valid(repository_url) and binding.get("bound_repository_identity") != _repository_identity(repository_url):
+            if _repository_url_valid(repository_url) and not _binding_identity_valid(binding.get("bound_repository_identity"), repository_url):
                 issues.append(_issue("seed_component_source_binding_repository_mismatch", ".local/.maw/component-sources.yaml", f"源码绑定 {key} 的仓库身份不匹配"))
 
     raw_code_source_bindings = configs.get(".maw/code-source-bindings.yaml", {}).get("code_source_bindings", {})
@@ -457,7 +433,7 @@ def _validate_model(configs: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
             if binding.get("source_ref") != expected_ref:
                 issues.append(_issue("seed_code_source_binding_ref_mismatch", ".local/.maw/code-source-bindings.yaml", f"代码源绑定 {key} 的 source_ref 不匹配"))
             repository_url = str(registered.get("repository_url") or "")
-            if _repository_url_valid(repository_url) and binding.get("bound_repository_identity") != _repository_identity(repository_url):
+            if _repository_url_valid(repository_url) and not _binding_identity_valid(binding.get("bound_repository_identity"), repository_url):
                 issues.append(_issue("seed_code_source_binding_repository_mismatch", ".local/.maw/code-source-bindings.yaml", f"代码源绑定 {key} 的仓库身份不匹配"))
 
     raw_modules = configs.get(".maw/modules.yaml", {}).get("modules")

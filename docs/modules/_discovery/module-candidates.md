@@ -30,6 +30,8 @@ read_contract:
 
 ## 记录规则
 
+本轮新增 `seed-component-governance` 候选：范围为 Seed 组件治理契约、配置适配和独立 Git 受控写入，证据见 `docs/capabilities/seed-component-governance.md`。Host 页面是消费方；完整产品验收和正式模块提升保持待完成，不写入空白模板的正式业务模块树。
+
 - `seed`：只有初始线索，不足以拆模块。
 - `candidate`：已有名称和部分证据，但边界仍不稳定。
 - `provisional`：可以用于任务收口和临时定位，但还未成为正式 leaf。

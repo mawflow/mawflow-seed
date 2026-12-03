@@ -786,10 +786,27 @@ def plan_migration(
         ".maw/app-runtime.local.yaml": ".local/.maw/app-runtime.yaml",
         ".maw/environments.local.yaml": ".local/.maw/environments.yaml",
     }
+    local_overlay_compatibility: list[dict[str, str]] = []
     for old_ref, new_ref in legacy_local.items():
         old_path = project_root / old_ref
         if old_path.is_file() and not old_path.is_symlink():
-            desired[new_ref] = old_path.read_text(encoding="utf-8")
+            new_path = project_root / new_ref
+            if new_path.is_symlink():
+                raise ValueError("seed_migration_local_overlay_conflict")
+            old_text = old_path.read_text(encoding="utf-8")
+            if new_path.exists():
+                new_text = new_path.read_text(encoding="utf-8")
+                old_data, new_data = yaml.safe_load(old_text), yaml.safe_load(new_text)
+                if (not isinstance(old_data, dict) or not isinstance(new_data, dict)
+                        or yaml.safe_dump(old_data, sort_keys=True) != yaml.safe_dump(new_data, sort_keys=True)):
+                    raise ValueError("seed_migration_local_overlay_conflict")
+                # Preserve canonical comments/formatting; the preview explicitly
+                # removes only the semantically duplicate legacy file.
+                desired[new_ref] = new_text
+                local_overlay_compatibility.append({"legacy_path": old_ref, "canonical_path": new_ref,
+                                                    "status": "duplicate_equal_canonical_preserved"})
+            else:
+                desired[new_ref] = old_text
     local_credential_path = project_root / ".local/.maw/project.yaml"
     if local_credential_path.is_file() and not local_credential_path.is_symlink():
         desired[".local/.maw/project.yaml"] = _normalized_local_credential_runtime(
@@ -881,6 +898,7 @@ def plan_migration(
             "technology_field_normalizations": technology_field_normalizations,
             "module_facts_preserved": True,
             "project_owned_yaml_text_preserved": True,
+            "local_overlay_compatibility": local_overlay_compatibility,
         },
     }
     return public, {**public, "private_writes": private_writes, "private_deletes": [{"source_ref": ref, "original_text": (project_root / ref).read_text(encoding="utf-8")} for ref in deletes]}

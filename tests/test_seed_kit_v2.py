@@ -479,6 +479,65 @@ def test_consolidation_reuses_one_legacy_git_root_without_moving_source(tmp_path
     assert source.is_dir()
 
 
+@pytest.mark.parametrize("existing_canonical", [False, True])
+@pytest.mark.parametrize("conflict", ["path", "profile"])
+def test_consolidation_rejects_legacy_and_canonical_binding_conflicts(tmp_path, existing_canonical, conflict):
+    root = tmp_path / "project"
+    remote = "https://git.example.com/customer/suite.git"
+    first = _external_git_repo(tmp_path / "first", remote)
+    second = _external_git_repo(tmp_path / "second", remote) if conflict == "path" else first
+    materialize_project(root, project_key="demo", name="Demo", profile="blank")
+    _git_init(root)
+    public, private = plan_component_init(root, key="legacy", component_type="backend", source_mode="external_git", repository_url=remote, source_directory=first)
+    apply_component_plan(root, private, public["confirmation_required"], backup_root=tmp_path / "backups")
+    if existing_canonical:
+        public, private = plan_code_source_upsert(root, key="suite", repository_url=remote)
+        apply_topology_plan(root, private, public["confirmation_required"], backup_root=tmp_path / "backups")
+        public, private = plan_code_source_binding(root, key="suite", directory_path=second, git_access_profile_ref="mawgit://local/different" if conflict == "profile" else "")
+    else:
+        public, private = plan_component_init(root, key="other", component_type="frontend", source_mode="external_git", repository_url=remote, source_directory=second)
+        apply_component_plan(root, private, public["confirmation_required"], backup_root=tmp_path / "backups")
+        public, private = plan_component_source_binding(root, key="other", directory_path=second, git_access_profile_ref="mawgit://local/different" if conflict == "profile" else "")
+    apply = apply_topology_plan if existing_canonical else apply_component_plan
+    apply(root, private, public["confirmation_required"], backup_root=tmp_path / "backups")
+    paths = [*root.glob(".maw/*.yaml"), *root.glob(".local/.maw/*.yaml")]
+    before = {p: p.read_bytes() for p in paths}
+    with pytest.raises(ValueError, match="seed_source_registry_binding_conflict"):
+        plan_source_registry_consolidation(root)
+    assert all(p.read_bytes() == value for p, value in before.items())
+
+
+def test_consolidation_preserves_equivalent_existing_canonical_binding(tmp_path):
+    root = tmp_path / "project"
+    remote = "https://git.example.com/customer/suite.git"
+    source = _external_git_repo(tmp_path / "suite", remote)
+    materialize_project(root, project_key="demo", name="Demo", profile="blank")
+    _git_init(root)
+    public, private = plan_component_init(root, key="legacy", component_type="backend", source_mode="external_git", repository_url=remote, source_directory=source)
+    apply_component_plan(root, private, public["confirmation_required"], backup_root=tmp_path / "backups")
+    public, private = plan_code_source_upsert(root, key="suite", repository_url=remote)
+    apply_topology_plan(root, private, public["confirmation_required"], backup_root=tmp_path / "backups")
+    public, private = plan_code_source_binding(root, key="suite", directory_path=source)
+    apply_topology_plan(root, private, public["confirmation_required"], backup_root=tmp_path / "backups")
+    canonical = root / ".local/.maw/code-source-bindings.yaml"
+    before = canonical.read_bytes()
+    public, private = plan_source_registry_consolidation(root)
+    assert canonical.read_bytes() == before
+    apply_topology_plan(root, private, public["confirmation_required"], backup_root=tmp_path / "backups")
+    assert canonical.read_bytes() == before
+    configs = compile_project_definition(root)["configs"]
+    assert configs[".maw/components.yaml"]["components"][0]["source"]["repository_ref"] == "suite"
+    assert configs[".maw/component-sources.yaml"]["component_sources"] == {}
+    assert (source / "src/main.py").read_text() == "print('ready')\n"
+    public, private = plan_code_source_upsert(root, key="alias", repository_url=remote)
+    apply_topology_plan(root, private, public["confirmation_required"], backup_root=tmp_path / "backups")
+    registry = (root / ".maw/code-sources.yaml").read_bytes()
+    with pytest.raises(ValueError, match="seed_source_registry_ambiguous_existing_sources"):
+        plan_source_registry_consolidation(root)
+    assert canonical.read_bytes() == before
+    assert (root / ".maw/code-sources.yaml").read_bytes() == registry
+
+
 def test_component_remove_cleans_runtime_and_binding_but_retains_directories(tmp_path: Path) -> None:
     project = tmp_path / "project"
     source = _external_git_repo(tmp_path / "source", "https://git.example.com/team/api.git")

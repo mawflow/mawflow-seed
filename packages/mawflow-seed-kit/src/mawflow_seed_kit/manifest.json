@@ -1,9 +1,9 @@
 {
   "schema": "mawflow.seed_kit.manifest.v2",
   "name": "mawflow-seed-kit",
-  "version": "2.17.2",
+  "version": "2.18.0",
   "contract_version": 2,
-  "contract_fingerprint": "sha256:077044cce609562b1b6ab630564cc688536eb451a6575272fcc993e3f113402a",
+  "contract_fingerprint": "sha256:58426102326b8dc72b7ab6867b4279e2b883473fb9d248fb243e971b483e3900",
   "template_root": "template",
   "profiles": [
     "blank",
@@ -114,7 +114,12 @@
     "docs/ai-instructions/instructions/project-memory-loop.md",
     "ops/scripts/maw_governance/release_execution.py",
     "docs/template-migrations/20261022-workbuddy-dialogue.md",
-    ".maw-template/upgrades/20261022-workbuddy-dialogue.yaml"
+    ".maw-template/upgrades/20261022-workbuddy-dialogue.yaml",
+    "docs/template-migrations/20261029-codex-builtin-browser.md",
+    ".maw-template/upgrades/20261029-codex-builtin-browser.yaml",
+    "docs/ai-coding/browser-test-plan.md",
+    "docs/template-migrations/20261029-browser-preflight.md",
+    ".maw-template/upgrades/20261029-browser-preflight.yaml"
   ],
   "quick_check": [
     "python3",

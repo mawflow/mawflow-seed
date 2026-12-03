@@ -1,0 +1,45 @@
+schema_version: 1
+upgrade_key: 20261029-browser-preflight
+title: 按当前宿主能力选择浏览器与串行账号测试
+risk_level: T2
+status: active
+summary:
+- 标签对象/ID级控制最高默认优先，统一入口异常先核对受支持官方SDK，原生整窗仅兜底
+- 内置浏览器不无条件默认，先按当前宿主和具体能力预检
+- 保留用户指定宿主；内嵌/标签与原生Chrome分别验收
+- 同配置多账号串行；独立会话真实验证后才并行
+source_template_files:
+- docs/ai-coding/browser-connection.md
+- docs/ai-coding/browser-test-plan.md
+- docs/template-migrations/20261029-browser-preflight.md
+- .maw/agent-entry.yaml
+- .maw/agent-rules.yaml
+- AGENTS.md
+- CLAUDE.md
+- GEMINI.md
+- CHATGPT.md
+target_project_policy:
+  upgrade_mode: audit_first_then_incremental_merge
+  preserve_target_facts: true
+  protect:
+  - README.md
+  - code/
+  - app_key
+  - release configuration
+  - repository mappings
+  - real secrets
+  - .local/
+  - module dossiers
+  - explicit browser and host preferences
+  - existing signed-in sessions
+  forbidden:
+  - 因内嵌失败擅自改用本机执行宿主
+  - 绕过安全拒绝或复制访问上下文
+  - 未经隔离实测并行切换共享账号
+  - 将页面截图通过冒充console/network/身份隔离通过
+validation:
+- python3 -m pytest -q tests/test_browser_connection_distribution.py tests/test_agent_portability.py
+- python3 ops/scripts/check-agent-portability.py --check-distribution
+- git diff --check
+propagation:
+  migration_note: docs/template-migrations/20261029-browser-preflight.md

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -78,6 +79,20 @@ def materialize_source_payload(tmp_path: Path) -> dict[str, object]:
 
 
 class PublicSeedWorkdirTest(unittest.TestCase):
+    def test_component_governance_runs_from_materialized_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_name:
+            root = Path(temp_name)
+            materialize_source_payload(root)
+            env = dict(os.environ, PYTHONPATH=str(root / "packages/mawflow-seed-kit/src"))
+            commands = [
+                [sys.executable, str(ROOT / "tests/component_governance_distribution_smoke.py")],
+                [sys.executable, "-m", "mawflow_seed_kit.commands.cli", "--help"],
+            ]
+            for command in commands:
+                result = subprocess.run(command, cwd=root, env=env, text=True,
+                                        capture_output=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_real_git_checkout_metadata_is_not_payload(self) -> None:
         with tempfile.TemporaryDirectory() as temp_name:
             root = Path(temp_name)

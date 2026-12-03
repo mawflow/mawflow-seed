@@ -11,6 +11,7 @@ from .credential_doctor import scan_credentials
 from .project_topology import inspect_deployment_targets
 from .template import materialize_project
 from .agent_context import export_agent_context, inspect_agent_readiness, render_agent_context
+from .governance_service import ComponentGovernanceService
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -19,6 +20,19 @@ def _parser() -> argparse.ArgumentParser:
     subparsers.add_parser("catalog")
     standards = subparsers.add_parser("standards", help="六阶段规范导航、索引和任务声明")
     standards.add_argument("args", nargs=argparse.REMAINDER)
+    components = subparsers.add_parser("components", help="组件详情与配置治理；保存不执行应用命令")
+    actions = components.add_subparsers(dest="component_action", required=True)
+    for action in ("list", "show", "preview", "confirm", "status", "recover", "cancel", "observe"):
+        command = actions.add_parser(action)
+        command.add_argument("--root", default=".")
+        if action == "show":
+            command.add_argument("key")
+        if action == "preview":
+            command.add_argument("--payload-file", required=True, help="包含 action、key、revision 的 JSON 文件")
+        if action in {"confirm", "status", "recover", "cancel", "observe"}:
+            command.add_argument("plan_key")
+        if action == "confirm":
+            command.add_argument("--confirm", required=True)
     doctor = subparsers.add_parser("doctor")
     doctor.add_argument("target_or_root", nargs="?", default=".")
     doctor.add_argument("root", nargs="?", default=".")
@@ -50,6 +64,28 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "catalog":
         payload = public_catalog()
+    elif args.command == "components":
+        try:
+            service = ComponentGovernanceService(args.root)
+            if args.component_action in {"list", "show"}:
+                payload = service.inspect(args.key if args.component_action == "show" else None)
+            elif args.component_action == "preview":
+                body = json.loads(Path(args.payload_file).read_text(encoding="utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("seed_component_payload_invalid")
+                payload = service.preview(body)
+            elif args.component_action == "confirm":
+                payload = service.confirm(args.plan_key, args.confirm)
+            elif args.component_action == "observe":
+                payload = service.observe(args.plan_key)
+            elif args.component_action == "cancel":
+                payload = service.cancel(args.plan_key)
+            else:
+                payload = service.operation(args.plan_key, recover=args.component_action == "recover")
+        except (ValueError, OSError) as exc:
+            code = str(exc) if str(exc).startswith("seed_") else "seed_component_operation_failed"
+            print(json.dumps({"status": "error", "error": code}))
+            return 1
     elif args.command == "doctor":
         if args.target_or_root == "credentials":
             payload = scan_credentials(Path(args.root), include_source=args.include_source)
@@ -67,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         payload = materialize_project(Path(args.root), project_key=args.project_key, name=args.name, profile=args.profile)
     print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
-    allowed = {"ready", "applied"}
+    allowed = {"ready", "applied", "previewed", "rolled_back", "cancel_requested", "cancelled", "cancelled_source_retained"}
     if args.command == "doctor" and args.target_or_root == "credentials" and not args.fail_on_plaintext:
         allowed.add("unsafe")
     if args.command == "doctor" and payload.get("agent_readiness", {}).get("status") == "needs_attention":

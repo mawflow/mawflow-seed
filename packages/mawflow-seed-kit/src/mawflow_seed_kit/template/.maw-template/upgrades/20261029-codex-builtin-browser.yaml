@@ -1,0 +1,43 @@
+schema_version: 1
+upgrade_key: 20261029-codex-builtin-browser
+title: 默认内置浏览器与并行账号隔离
+risk_level: T2
+status: active
+summary:
+- 历史内置偏好须受当前宿主预检约束，按20261029-browser-preflight补充选择门
+- 多账号并行须证明会话隔离，无法隔离则串行
+- 生成配置不作持久修复入口，升级后两轮真实验收
+source_template_files:
+- docs/ai-coding/browser-connection.md
+- docs/template-migrations/20261029-codex-builtin-browser.md
+- .maw/agent-entry.yaml
+- .maw/agent-rules.yaml
+- AGENTS.md
+- CLAUDE.md
+- GEMINI.md
+- CHATGPT.md
+target_project_policy:
+  upgrade_mode: audit_first_then_incremental_merge
+  preserve_target_facts: true
+  protect:
+  - README.md
+  - code/
+  - app_key
+  - release configuration
+  - repository mappings
+  - real secrets
+  - .local/
+  - module dossiers
+  - user browser preferences
+  - existing signed-in sessions
+  forbidden:
+  - 复制本机代理、包装器、连接上下文或浏览器数据
+  - 修改官方生成配置、访问校验、可信登记或安全策略
+  - 未证明隔离就并行切换同项目不同账号
+  - 将源码分发或配置检查当作运行验收
+validation:
+- python3 -m pytest -q tests/test_browser_connection_distribution.py tests/test_agent_portability.py
+- python3 ops/scripts/check-agent-portability.py --check-distribution
+- git diff --check
+propagation:
+  migration_note: docs/template-migrations/20261029-codex-builtin-browser.md
