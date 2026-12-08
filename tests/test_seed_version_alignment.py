@@ -27,6 +27,8 @@ def _copy_alignment_inputs(target: Path) -> None:
         "packages/mawflow-seed-kit/src/mawflow_seed_kit/catalog.py",
         "packages/mawflow-seed-kit/src/mawflow_seed_kit/__init__.py",
         "packages/mawflow-seed-kit/src/mawflow_seed_kit/resources/contracts/v2/catalog.json",
+        "packages/mawflow-seed-kit/src/mawflow_seed_kit/resources/contracts/v2/components.schema.json",
+        "packages/mawflow-seed-kit/src/mawflow_seed_kit/resources/contracts/v2/component-governance.json",
         "packages/mawflow-seed-kit/src/mawflow_seed_kit/resources/agent-contract.v1.json",
         "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/.maw/seed.lock",
         "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/.maw/template-source.yaml",
@@ -110,3 +112,12 @@ def test_agent_contract_tampering_blocks_release(tmp_path: Path) -> None:
     contract.write_text(contract.read_text() + "\n")
     result = MODULE.check_alignment(tmp_path)
     assert any(item["code"] == "seed_agent_contract_fingerprint_mismatch" for item in result["blockers"])
+
+
+
+def test_component_schema_drift_changes_ability_readiness(tmp_path: Path) -> None:
+    _copy_alignment_inputs(tmp_path)
+    path = tmp_path / "packages/mawflow-seed-kit/src/mawflow_seed_kit/resources/contracts/v2/components.schema.json"
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    result = MODULE.check_alignment(tmp_path)
+    assert any(row["code"] == "seed_component_contract_fingerprint_mismatch" for row in result["blockers"])

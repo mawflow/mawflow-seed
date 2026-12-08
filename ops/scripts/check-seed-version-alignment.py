@@ -120,6 +120,16 @@ def check_alignment(root: Path = ROOT) -> dict[str, Any]:
             catalog_source = catalog_relative.as_posix()
         catalog = _read_json(root / catalog_relative)
         fingerprint = _contract_fingerprint(catalog)
+        component_files = catalog.get("component_sources") or {}
+        for field, expected_file in (("resource", "component-governance.json"), ("schema", "components.schema.json")):
+            expected_relative = f"resources/contracts/v{contract_major}/{expected_file}"
+            if component_files.get(field) != expected_relative:
+                block("seed_component_contract_resource_missing", actual=component_files.get(field), expected=expected_relative)
+                continue
+            actual_hash = "sha256:" + hashlib.sha256((package_root / expected_relative).read_bytes()).hexdigest()
+            declared_hash = component_files.get(f"{field}_hash")
+            if declared_hash != actual_hash:
+                block("seed_component_contract_fingerprint_mismatch", actual=declared_hash, expected=actual_hash)
         agent_contract_path = package_root / "resources/agent-contract.v1.json"
         agent_hash = "sha256:" + hashlib.sha256(agent_contract_path.read_bytes()).hexdigest()
         if (catalog.get("agent_bootstrap") or {}).get("resource_hash") != agent_hash:

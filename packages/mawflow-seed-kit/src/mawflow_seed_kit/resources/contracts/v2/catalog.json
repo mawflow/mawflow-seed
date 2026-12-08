@@ -1,7 +1,7 @@
 {
   "schema": "mawflow.seed_contract_catalog.v2",
   "contract_version": 2,
-  "seed_version": "2.18.0",
+  "seed_version": "2.19.0",
   "required_files": [
     ".maw/seed.lock",
     ".maw/project.yaml",
@@ -155,6 +155,7 @@
         "source.repository_url": {"type": "repository_url_or_empty", "label": "源码仓库地址", "required": false, "scope": ["shared"], "risk": "high"},
         "source.repository_subpath": {"type": "path_or_empty", "label": "仓库内源码目录", "required": false, "scope": ["shared"], "risk": "medium"},
         "source.default_branch": {"type": "git_ref_or_empty", "label": "源码默认分支", "required": false, "scope": ["shared"], "risk": "medium"},
+        "source.branch_ref": {"type": "git_ref_or_empty", "label": "组件完整分支引用", "required": false, "scope": ["shared"], "risk": "high"},
         "enabled": {"type": "bool_or_optional", "label": "启用状态", "required": true, "scope": ["shared"], "risk": "medium"},
         "guide": {"type": "path_or_empty", "label": "组件说明文档", "required": false, "scope": ["shared"], "risk": "low"}
       }
@@ -402,5 +403,14 @@
       ".maw/agent-context.md",
       "CHATGPT.md"
     ]
+  },
+  "component_sources": {
+    "capabilities": [
+      "component_source_branch_ref_v1"
+    ],
+    "resource": "resources/contracts/v2/component-governance.json",
+    "resource_hash": "sha256:20cb06a94f1c4f2c86dc0d2d6cb7d60d527768327168ae9f0851e15d55f09036",
+    "schema": "resources/contracts/v2/components.schema.json",
+    "schema_hash": "sha256:c1142b6b31d0b046ad17ce83c16e8d95fe8fcec3e3cadbcaed96cc123ceb4187"
   }
 }

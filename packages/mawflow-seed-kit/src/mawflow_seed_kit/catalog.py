@@ -7,7 +7,7 @@ import json
 from typing import Any
 
 
-SEED_VERSION = "2.18.0"
+SEED_VERSION = "2.19.0"
 CONTRACT_VERSION = 2
 
 
@@ -44,6 +44,7 @@ def public_catalog() -> dict[str, Any]:
         "profiles": payload["profiles"],
         "agent_bootstrap": payload.get("agent_bootstrap", {}),
         "governance": payload.get("governance", {}),
+        "component_sources": payload["component_sources"],
         "component_governance": component_governance_contract(),
         "trust_boundary": {
             "arbitrary_paths_writable": False,

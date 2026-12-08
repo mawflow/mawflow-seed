@@ -22,9 +22,11 @@ read_contract:
 
 Seed Kit 提供组件事实、配置适配、计划、受控写入与恢复。Host 负责已登记项目解析、本机鉴权、Git 访问配置和页面。项目文件是唯一事实源，Host 不维护第二份组件配置。
 
+2.19.0 的同仓分支组件、旧消费者门禁和实际制品回执见[外部 Git 组件的分支绑定](component-branch-sources.md)。
+
 ## 契约与消费者
 
-契约位于 `packages/mawflow-seed-kit/src/mawflow_seed_kit/resources/contracts/v2/component-governance.json`，标识 `mawflow.component_governance.v1`，附内容指纹；基础 Seed Contract 仍为 2。联合候选包版本为 2.9.0；版本号本身不代表发行或验收完成，应检查能力标识、指纹和实际构建提交。正式发行按统一版本族规则执行。
+契约位于 `packages/mawflow-seed-kit/src/mawflow_seed_kit/resources/contracts/v2/component-governance.json`，标识 `mawflow.component_governance.v1`，附内容指纹；基础 Seed Contract 仍为 2。启用显式组件分支的候选包版本为 2.19.0；应检查能力标识、指纹和实际构建提交。正式发行按统一版本族规则执行。
 
 | 消费者组合 | 行为 |
 | --- | --- |

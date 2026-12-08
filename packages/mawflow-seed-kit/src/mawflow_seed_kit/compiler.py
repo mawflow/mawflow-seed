@@ -11,6 +11,7 @@ import yaml
 
 from .catalog import CONTRACT_VERSION, catalog, contract_fingerprint
 from .compatibility import tool_compatibility
+from .repository_identity import checked_branch_ref, shared_binding_key
 
 
 MAX_CONFIG_BYTES = 2 * 1024 * 1024
@@ -22,6 +23,13 @@ CODE_SOURCE_REF_PATTERN = re.compile(r"^mawsource://code-source/[a-z0-9][a-z0-9.
 GIT_ACCESS_PROFILE_REF_PATTERN = re.compile(r"^mawgit://[A-Za-z0-9][A-Za-z0-9._/-]{0,239}$")
 RESOURCE_REF_PATTERN = re.compile(r"^mawresource://server/[A-Za-z0-9][A-Za-z0-9._/-]{0,239}$")
 ACCESS_PROFILE_REF_PATTERN = re.compile(r"^(?:mawaccess|mawresource)://[A-Za-z0-9][A-Za-z0-9._/-]{0,239}$")
+
+
+class _ProjectionLoader(yaml.SafeLoader):
+    """Keep YAML timestamps as source strings in the public JSON projection."""
+
+
+_ProjectionLoader.add_constructor("tag:yaml.org,2002:timestamp", yaml.SafeLoader.construct_scalar)
 
 
 def _deep_merge(base: object, overlay: object) -> object:
@@ -54,7 +62,7 @@ def _safe_yaml(root: Path, source_ref: str, *, required: bool) -> tuple[dict[str
         return {}, diagnostic
     try:
         text = resolved.read_text(encoding="utf-8", errors="strict")
-        loaded = yaml.safe_load(text)
+        loaded = yaml.load(text, Loader=_ProjectionLoader)
     except (OSError, UnicodeError, yaml.YAMLError):
         diagnostic.update(status="invalid", code="seed_source_invalid_yaml")
         return {}, diagnostic
@@ -208,6 +216,9 @@ def _validate_fields(
     issues: list[dict[str, str]] = []
     for field, definition in definitions.items():
         present, value = _nested_value(item, field)
+        if field == "source.branch_ref":
+            # The component validator below checks the complete Git ref, including UTF-8.
+            continue
         if definition.get("required") and (not present or value is None or value == ""):
             issues.append(_issue("seed_required_field_missing", source_ref, f"{label} 缺少 {field}"))
             continue
@@ -301,6 +312,10 @@ def _validate_model(configs: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
             if source is not None and not isinstance(source, dict):
                 issues.append(_issue("seed_component_source_invalid", ".maw/components.yaml", f"组件 {key} 的 source 必须是映射"))
             elif mode == "external_git":
+                try:
+                    checked_branch_ref(source.get("branch_ref", ""))
+                except ValueError as exc:
+                    issues.append(_issue(str(exc), ".maw/components.yaml", f"组件 {key} 的分支必须是完整 heads ref"))
                 repository_ref = str(source.get("repository_ref") or "")
                 expected_ref = (
                     f"mawsource://code-source/{repository_ref}"
@@ -318,7 +333,7 @@ def _validate_model(configs: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
                 elif not _repository_url_valid(str(source.get("repository_url") or "")):
                     issues.append(_issue("seed_component_repository_url_invalid", ".maw/components.yaml", f"组件 {key} 缺少合法 repository_url"))
             elif mode == "embedded":
-                if isinstance(source, dict) and any(source.get(field) for field in ("ref", "repository_url", "repository_subpath", "default_branch")):
+                if isinstance(source, dict) and any(source.get(field) for field in ("ref", "repository_url", "repository_subpath", "default_branch", "branch_ref")):
                     issues.append(_issue("seed_component_embedded_source_fields_forbidden", ".maw/components.yaml", f"组件 {key} 的 embedded 模式不得声明外部仓库字段"))
             else:
                 issues.append(_issue("seed_component_source_mode_invalid", ".maw/components.yaml", f"组件 {key} 的 source.mode 非法"))
@@ -398,13 +413,14 @@ def _validate_model(configs: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
             )
             component = component_map.get(key)
             source = component.get("source") if isinstance(component, dict) else None
-            if not isinstance(source, dict) or source.get("mode") != "external_git" or source.get("repository_ref"):
+            if not isinstance(source, dict) or source.get("mode") != "external_git" or shared_binding_key(source):
                 issues.append(_issue("seed_component_source_binding_orphan", ".local/.maw/component-sources.yaml", f"源码绑定 {key} 没有对应的 external_git 组件"))
                 continue
             expected_ref = f"mawsource://component/{key}"
             if binding.get("source_ref") != expected_ref:
                 issues.append(_issue("seed_component_source_binding_ref_mismatch", ".local/.maw/component-sources.yaml", f"源码绑定 {key} 的 source_ref 不匹配"))
-            repository_url = str(source.get("repository_url") or "")
+            registry = code_source_map.get(source.get("repository_ref"), {})
+            repository_url = str(registry.get("repository_url") or source.get("repository_url") or "")
             if _repository_url_valid(repository_url) and not _binding_identity_valid(binding.get("bound_repository_identity"), repository_url):
                 issues.append(_issue("seed_component_source_binding_repository_mismatch", ".local/.maw/component-sources.yaml", f"源码绑定 {key} 的仓库身份不匹配"))
 

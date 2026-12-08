@@ -1,9 +1,9 @@
 {
   "schema": "mawflow.seed_kit.manifest.v2",
   "name": "mawflow-seed-kit",
-  "version": "2.18.0",
+  "version": "2.19.0",
   "contract_version": 2,
-  "contract_fingerprint": "sha256:58426102326b8dc72b7ab6867b4279e2b883473fb9d248fb243e971b483e3900",
+  "contract_fingerprint": "sha256:7fc7dd3724cde4a2058366a45be646b500d60bb3a02f47f8f4cd4c359e610e6b",
   "template_root": "template",
   "profiles": [
     "blank",

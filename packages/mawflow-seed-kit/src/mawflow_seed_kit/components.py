@@ -13,6 +13,7 @@ from typing import Any
 
 import yaml
 
+from .repository_identity import checked_branch_ref, shared_binding_key
 from .catalog import catalog, contract_fingerprint
 from .changes import apply_change_plan, plan_change_set
 from .compiler import compile_project_definition
@@ -223,6 +224,7 @@ def _validate_external_directory(
     *,
     repository_url: str,
     repository_subpath: str = "",
+    branch_ref: str = "",
     project_root: Path | None = None,
 ) -> tuple[Path, str]:
     candidate = Path(directory_path).expanduser().absolute()
@@ -284,6 +286,12 @@ def _validate_external_directory(
     expected_identity = _repository_identity(repository_url)
     if _repository_identity(remote_url) != expected_identity:
         raise ValueError("seed_component_source_repository_mismatch")
+    if branch_ref:
+        expected = checked_branch_ref(branch_ref)
+        # branch --show-current is empty on detached HEAD, including tags at the same commit.
+        actual = _git_output(directory, "branch", "--show-current")
+        if not actual or "refs/heads/" + actual != expected:
+            raise ValueError("seed_component_source_branch_mismatch")
     if repository_subpath:
         from .file_transactions import bounded_path
         if not bounded_path(directory, repository_subpath).is_dir():
@@ -291,12 +299,39 @@ def _validate_external_directory(
     return directory, expected_identity
 
 
-def _external_source(component_key: str, component: dict[str, Any]) -> dict[str, Any]:
+def _check_branch_owners(directory: Path, projection: dict, owner: str = "") -> None:
+    components = _component_map(projection)
+    for key, binding in _binding_map(projection).items():
+        if key == owner or not (components.get(key, {}).get("source") or {}).get("branch_ref"):
+            continue
+        if Path(str(binding.get("directory_path", ""))).expanduser().resolve() == directory:
+            raise ValueError("seed_component_source_directory_in_use")
+
+
+def _branch_binding_candidate(directory: Path, source: dict, owner: str, projection: dict) -> dict:
+    # A checkout belongs to exactly one explicitly branch-scoped component.
+    for key, binding in _binding_map(projection).items():
+        if key != owner and Path(str(binding.get("directory_path", ""))).expanduser().resolve() == directory:
+            raise ValueError("seed_component_source_directory_in_use")
+    for binding in _code_source_binding_map(projection).values():
+        if Path(str(binding.get("directory_path", ""))).expanduser().resolve() == directory:
+            raise ValueError("seed_component_source_directory_in_use")
+    return {"directory_path": str(directory), "repository_url": source["repository_url"],
+            "repository_subpath": source.get("repository_subpath", ""), "branch_ref": source["branch_ref"]}
+
+
+def _external_source(component_key: str, component: dict[str, Any], projection: dict[str, Any]) -> dict[str, Any]:
     source = component.get("source")
     if not isinstance(source, dict) or source.get("mode") != "external_git":
         raise ValueError("seed_component_external_source_required")
-    if source.get("repository_ref"):
+    if shared_binding_key(source):
         raise ValueError("seed_component_uses_shared_code_source")
+    if source.get("repository_ref"):
+        key = source["repository_ref"]
+        registered = _code_source_map(projection).get(key)
+        if not registered or source.get("ref") != f"mawsource://code-source/{key}":
+            raise ValueError("seed_component_source_ref_mismatch")
+        return {**source, "repository_url": registered["repository_url"]}
     if source.get("ref") != f"mawsource://component/{component_key}":
         raise ValueError("seed_component_source_ref_mismatch")
     _repository_identity(str(source.get("repository_url") or ""))
@@ -325,6 +360,7 @@ def plan_component_init(
     repository_ref: str = "",
     repository_subpath: str = "",
     default_branch: str = "",
+    branch_ref: str = "",
     source_directory: Path | str | None = None,
     source_origin: str = "existing_directory",
     git_access_profile_ref: str = "",
@@ -339,6 +375,7 @@ def plan_component_init(
         raise ValueError("seed_component_name_invalid")
     relative, target = _component_path(project_root, component_key, path)
     mode = _source_mode(source_mode)
+    branch_ref = checked_branch_ref(branch_ref)
     projection = compile_project_definition(project_root)
     if projection.get("status") != "ready" or not projection.get("editable"):
         raise ValueError("seed_component_project_not_editable")
@@ -355,8 +392,9 @@ def plan_component_init(
         else f"mawsource://component/{component_key}"
     )
     binding_values: dict[str, Any] | None = None
+    branch_candidate = None
     if mode == "embedded":
-        if source_ref or repository_ref or repository_url or repository_subpath or default_branch or source_directory is not None or git_access_profile_ref:
+        if source_ref or repository_ref or repository_url or repository_subpath or branch_ref or default_branch or source_directory is not None or git_access_profile_ref:
             raise ValueError("seed_component_embedded_source_fields_forbidden")
     else:
         expected_source_ref = (
@@ -370,7 +408,7 @@ def plan_component_init(
             registered = _code_source_map(projection).get(repository_key)
             if registered is None:
                 raise ValueError("seed_component_code_source_missing")
-            if repository_url or default_branch or source_directory is not None or git_access_profile_ref:
+            if repository_url or default_branch or (not branch_ref and (source_directory is not None or git_access_profile_ref)):
                 raise ValueError("seed_component_shared_source_fields_forbidden")
             effective_repository_url = str(registered.get("repository_url") or "")
         else:
@@ -383,10 +421,14 @@ def plan_component_init(
                 source_directory,
                 repository_url=effective_repository_url,
                 repository_subpath=repository_subpath,
+                branch_ref=branch_ref,
                 project_root=project_root,
             )
+            _check_branch_owners(directory, projection, component_key)
+            if branch_ref:
+                branch_candidate = _branch_binding_candidate(directory, {"repository_url": effective_repository_url, "repository_subpath": repository_subpath, "branch_ref": branch_ref}, component_key, projection)
             binding_values = {
-                "source_ref": stable_source_ref,
+                "source_ref": f"mawsource://component/{component_key}",
                 "directory_path": str(directory),
                 "origin": source_origin,
                 "git_access_profile_ref": git_access_profile_ref.strip(),
@@ -434,6 +476,8 @@ def plan_component_init(
     }
     if mode == "external_git":
         component_values.update({"source.mode": mode, "source.ref": stable_source_ref})
+        if branch_ref:
+            component_values["source.branch_ref"] = branch_ref
         if repository_key:
             component_values.update(
                 {
@@ -499,6 +543,8 @@ def plan_component_init(
             for write in file_writes
         ],
     }
+    if branch_candidate:
+        change_private["branch_binding_candidate"] = branch_candidate
     return public, {**public, "seed_change_plan": change_private, "private_file_writes": file_writes}
 
 
@@ -518,15 +564,17 @@ def plan_component_source_binding(
     component = _component_map(projection).get(component_key)
     if component is None:
         raise ValueError("seed_component_missing")
-    source = _external_source(component_key, component)
+    source = _external_source(component_key, component, projection)
     if origin not in {"existing_directory", "managed_clone"}:
         raise ValueError("seed_component_source_origin_invalid")
     directory, repository_identity = _validate_external_directory(
         directory_path,
         repository_url=str(source.get("repository_url") or ""),
         repository_subpath=str(source.get("repository_subpath") or ""),
+        branch_ref=str(source.get("branch_ref") or ""),
         project_root=project_root,
     )
+    _check_branch_owners(directory, projection, component_key)
     change_public, change_private = plan_change_set(
         project_root,
         {
@@ -540,7 +588,7 @@ def plan_component_source_binding(
                     "key": component_key,
                     "scope": "local",
                     "values": {
-                        "source_ref": source["ref"],
+                        "source_ref": f"mawsource://component/{component_key}",
                         "directory_path": str(directory),
                         "origin": origin,
                         "git_access_profile_ref": git_access_profile_ref.strip(),
@@ -551,6 +599,8 @@ def plan_component_source_binding(
             ],
         },
     )
+    if source.get("branch_ref"):
+        change_private["branch_binding_candidate"] = _branch_binding_candidate(directory, source, component_key, projection)
     public = {
         "schema": "mawflow.component_plan.v1",
         "action": "source_bind",
@@ -676,6 +726,13 @@ def plan_component_state(root: Path | str, *, key: str, enabled: bool) -> tuple[
     _, target = _component_path(project_root, component_key, str(component.get("path") or ""))
     if enabled and (not target.is_dir() or not (target / ".maw.component.yaml").is_file()):
         raise ValueError("seed_component_enable_requires_initialized_directory")
+    guard = None
+    if enabled and (component.get("source") or {}).get("branch_ref"):
+        from .component_governance import _component_context, governance_guard
+        context = _component_context(project_root, component_key, projection)
+        if context["binding_status"] != "bound":
+            raise ValueError("seed_component_enable_source_not_ready")
+        guard = governance_guard(context)
     operations: list[dict[str, Any]] = []
     if component.get("enabled") is not enabled:
         operations.append(
@@ -709,6 +766,8 @@ def plan_component_state(root: Path | str, *, key: str, enabled: bool) -> tuple[
             "operations": operations,
         },
     )
+    if guard is not None:
+        change_private["governance_guard"] = guard
     public = {
         "schema": "mawflow.component_plan.v1",
         "action": "enable" if enabled else "disable",
@@ -791,6 +850,7 @@ def inspect_components(root: Path | str, key: str | None = None) -> dict[str, An
         mode = str(source.get("mode") or "embedded")
         source_status: dict[str, Any] = {
             "mode": mode,
+            "branch_ref": source.get("branch_ref", ""),
             "source_ref": str(source.get("ref") or ""),
             "repository_identity": "",
             "repository_subpath": str(source.get("repository_subpath") or ""),
@@ -817,7 +877,7 @@ def inspect_components(root: Path | str, key: str | None = None) -> dict[str, An
                 issues.append({"severity": "error", "code": str(exc)})
             binding = (
                 code_source_bindings.get(repository_ref)
-                if repository_ref
+                if shared_binding_key(source)
                 else bindings.get(component_key)
             )
             if binding is None:
@@ -841,12 +901,15 @@ def inspect_components(root: Path | str, key: str | None = None) -> dict[str, An
                         validated, repository_identity = _validate_external_directory(
                             directory,
                             repository_url=repository_url,
+                            branch_ref=source.get("branch_ref", ""),
                             repository_subpath=str(source.get("repository_subpath") or ""),
                             project_root=project_root,
                         )
                         source_status["directory_path"] = str(validated)
                         source_status["repository_identity"] = repository_identity
                         source_status["head"] = _git_output(validated, "rev-parse", "HEAD")
+                        if source.get("branch_ref"):
+                            source_status["source_head_sha"] = source_status["head"]
                         source_status["branch"] = _git_output(validated, "branch", "--show-current")
                         source_status["dirty"] = bool(_git_output(validated, "status", "--porcelain"))
                         source_root = str(component.get("source_root") or "")

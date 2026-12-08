@@ -316,3 +316,18 @@ def test_shared_source_linked_worktree_write_and_unbind(project, tmp_path):
     operation("source.unbind")
     assert service.inspect("client")["binding_status"] == "unbound"
     assert (worktree / "server/config.json").read_text() == '{"name":"changed"}'
+
+
+def test_non_serializable_validation_receipt_restores_every_file(tmp_path):
+    (tmp_path / "old").write_bytes(b"original\r\n")
+    writes = [write_plan(tmp_path, "old", "proposed"), write_plan(tmp_path, "new", "created")]
+    backup = tmp_path / "backup"
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        apply(tmp_path, backup, writes, validate=lambda: {"invalid_result": object()})
+    journal_path = backup / "test-plan/transaction.json"
+    journal = json.loads(journal_path.read_text())
+    assert journal["status"] == "rolled_back" and "result" not in journal
+    assert [entry["state"] for entry in journal["entries"]] == ["restored", "restored"]
+    assert (tmp_path / "old").read_bytes() == b"original\r\n"
+    assert not (tmp_path / "new").exists()
+    assert tx.recover_file_transaction(tmp_path, journal_path)["status"] == "rolled_back"

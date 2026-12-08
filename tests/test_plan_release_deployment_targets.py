@@ -330,3 +330,118 @@ def test_kit_materialization_contains_runnable_release_all(tmp_path):
                             text=True, capture_output=True)
     assert result.returncode == 0, result.stdout + result.stderr
     assert json.loads(result.stdout)["included_components"] == ["api", "web"]
+
+
+def _branch_project(tmp_path):
+    project = tmp_path / "project"
+    _project(project)
+    worktree = tmp_path / "api-src"
+    webtree = tmp_path / "web-src"
+    subprocess.run(["git", "init", "-q", "-b", "api/main", str(worktree)], check=True)
+    _commit(worktree, "src/unit", "base")
+    subprocess.run(["git", "-C", str(worktree), "remote", "add", "origin", "git@git.example.test:org/project.git"], check=True)
+    subprocess.run(["git", "-C", str(worktree), "worktree", "add", "-qb", "web/main", str(webtree)], check=True)
+    heads = {"api": _commit(worktree, "src/unit", "api"), "web": _commit(webtree, "src/unit", "web")}
+    url = "https://git.example.test/org/project.git"
+    sources = {}
+    components_file = project / ".maw/components.yaml"
+    components = yaml.safe_load(components_file.read_text())
+    for entry in components["components"]:
+        name = entry["app_key"]
+        key = entry["key"] = f"{name}-owner"
+        entry["source"] = {"mode": "external_git", "repository_subpath": "src", "branch_ref": f"refs/heads/{name}/main"}
+        if name == "api":
+            entry["source"].update(repository_ref="core", ref="mawsource://code-source/core")
+        else:
+            entry["source"].update(repository_url=url, ref=f"mawsource://component/{key}")
+        sources[key] = {"directory_path": str(worktree if name == "api" else webtree)}
+    _write(components_file, components)
+    _write(project / ".maw/code-sources.yaml", {"code_sources": {"core": {"repository_url": url, "default_branch": "unrelated"}}})
+    _write(project / ".local/.maw/component-sources.yaml", {"component_sources": sources})
+    (project / ".gitignore").write_text("artifacts/\n.local/\n")
+    subprocess.run(["git", "-C", str(project), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(project), "-c", "user.name=Seed Test", "-c", "user.email=seed@example.invalid",
+                    "commit", "-qm", "branch declarations"], check=True)
+    return project, worktree, webtree, heads
+
+
+def test_branch_release_uses_component_worktree_and_actual_artifact_bytes(tmp_path):
+    import hashlib
+    project, api, _, heads = _branch_project(tmp_path)
+    (project / "code/api/app.py").write_text("unrelated definition worktree edit")
+    plan = _plan(project)
+    assert plan["worktree_check"]["dirty"]
+    assert not plan["blocked"]
+    assert {item["app_key"]: item["source_head_sha"] for item in plan["components"]} == heads
+    assert all(item["candidate_commit"] == heads[item["app_key"]] != plan["candidate_commit"] for item in plan["components"])
+    args = ["--record-success", "--successful-component", "api", "--successful-component", "web"]
+    for name in ("api", "web"):
+        path = tmp_path / f"{name}.bin"
+        path.write_bytes(name.encode() + b"\x00payload")
+        args.extend(["--artifact-file", f"{name}={path}"])
+    missing = subprocess.run([sys.executable, str(SCRIPT), "staging", "--root", str(project), "--deployment-target",
+                              "staging-combined", "--format", "json", *args[:-2]], text=True, capture_output=True)
+    assert missing.returncode == 2 and "--artifact-file" in missing.stdout
+    assert not (project / "artifacts/release-state").exists()
+    recorded = _plan(project, *args)
+    for state_ref in recorded["recorded_state_files"]:
+        state = json.loads((project / state_ref).read_text())
+        key = state["app_key"]
+        assert state["source_head_sha"] == state["source_commit"] == heads[key]
+        assert state["source_branch"] == state["branch_ref"] == f"refs/heads/{key}/main"
+        assert state["component_key"] == f"{key}-owner"
+        assert state["artifact_sha256"] == hashlib.sha256((tmp_path / f"{key}.bin").read_bytes()).hexdigest()
+    assert _plan(project)["skipped_components"] == ["api", "web"]
+    (api / "src/unit").write_text("uncommitted source")
+    state_path = project / next(path for path in recorded["recorded_state_files"] if path.endswith("/api.json"))
+    verified = state_path.read_bytes()
+    dirty = subprocess.run([sys.executable, str(SCRIPT), "staging", "--root", str(project), "--deployment-target",
+                            "staging-api", "--record-success", "--artifact-file", f"api={tmp_path / 'api.bin'}",
+                            "--format", "json"], text=True, capture_output=True)
+    assert dirty.returncode == 2 and "未提交" in dirty.stdout
+    assert state_path.read_bytes() == verified
+
+
+@pytest.mark.parametrize("fault", ["absent", "swapped", "detached", "nested", "origin", "tag", "overlap", "missing-subpath"])
+def test_branch_release_fails_closed(tmp_path, fault):
+    project, api, web, _ = _branch_project(tmp_path)
+    bindings_path = project / ".local/.maw/component-sources.yaml"
+    doc = yaml.safe_load(bindings_path.read_text())
+    binding = doc["component_sources"]["api-owner"]
+    if fault == "absent":
+        del doc["component_sources"]["api-owner"]
+        _write(project / ".local/.maw/code-source-bindings.yaml", {"code_source_bindings": {"core": {"directory_path": str(api)}}})
+    if fault == "swapped":
+        binding["directory_path"] = str(web)
+        del doc["component_sources"]["web-owner"]
+    if fault == "detached":
+        subprocess.run(["git", "-C", str(api), "checkout", "-q", "--detach"], check=True)
+    if fault == "nested":
+        binding["directory_path"] = str(api / "src")
+    if fault == "origin":
+        subprocess.run(["git", "-C", str(api), "remote", "set-url", "origin", "https://git.example.test/other/repo"], check=True)
+    if fault in {"tag", "missing-subpath"}:
+        path = project / ".maw/components.yaml"
+        declarations = yaml.safe_load(path.read_text())
+        source = declarations["components"][0]["source"]
+        if fault == "tag":
+            source["branch_ref"] = "refs/tags/api"
+        else:
+            source["repository_subpath"] = "absent"
+        _write(path, declarations)
+    if fault == "overlap":
+        _write(project / ".local/.maw/code-source-bindings.yaml", {"code_source_bindings": {"core": {"directory_path": str(api)}}})
+    _write(bindings_path, doc)
+    plan = _plan(project)
+    row = next(item for item in plan["components"] if item["app_key"] == "api")
+    assert plan["blocked"] and row["decision"] == "blocked"
+    assert row["candidate_commit"] == "" and "source_head_sha" not in row
+    assert not (project / "artifacts/release-state").exists()
+
+
+def test_distributed_planner_and_git_identity_match_seed_kit():
+    kit = ROOT / "packages/mawflow-seed-kit/src/mawflow_seed_kit"
+    git_identity = (ROOT / "ops/lib/seed_git_identity.py").read_bytes()
+    assert (kit / "git_identity.py").read_bytes() == git_identity
+    assert (kit / "template/ops/lib/seed_git_identity.py").read_bytes() == git_identity
+    assert (kit / "template/ops/scripts/plan-release-components.py").read_bytes() == SCRIPT.read_bytes()

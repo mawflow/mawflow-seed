@@ -196,8 +196,9 @@ def apply_file_transaction(
                 if read_text(path)[0] != entry["proposed_text"]:
                     raise ValueError("seed_change_readback_failed")
             result = validate()
-            journal.update(status="applied", result=result)
-            _save_journal(journal_path, journal)
+            # Keep the in-progress journal usable if serializing or persisting
+            # the final receipt fails. Compensation only needs the file entries.
+            _save_journal(journal_path, {**journal, "status": "applied", "result": result})
             return result
         except Exception:
             if not _compensate(root, journal, journal_path):

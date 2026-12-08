@@ -19,6 +19,7 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 
 from ops.lib.maw_config_loader import MawConfigLoader  # noqa: E402
+from ops.lib.seed_git_identity import literal_head_ref, repository_identity  # noqa: E402
 
 
 LATEST_REQUIRED_ENVIRONMENTS = {"production"}
@@ -54,6 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="After a successful real release, write release-state files for components selected by the plan.",
     )
+    parser.add_argument("--artifact-file", action="append", default=[], metavar="APP_KEY=FILE",
+                        help="Actual delivered bytes to hash when recording a branch-bound component.")
     parser.add_argument("--record-path", help="Optional release run record path to reference when writing state.")
     parser.add_argument("--successful-component", action="append", default=[], help="Record only this actually released and verified component. Required for a multi-component success write; repeatable.")
     return parser
@@ -98,6 +101,7 @@ def load_configs(args: argparse.Namespace, root: Path) -> Tuple[Dict[str, Any], 
         loader.load_domain("deployments"),
         loader.load_domain("code-sources"),
         loader.load_domain("code-source-bindings"),
+        loader.load_domain("component-sources"),
     )
 
 
@@ -211,14 +215,77 @@ def component_registry(components_doc: Dict[str, Any]) -> Dict[str, Dict[str, An
     return result
 
 
+def branch_source_context(
+    component: dict, code_sources: dict, registry_bindings: dict, component_bindings: dict,
+) -> dict:
+    source = component["source"]
+    key = component["key"]
+    branch = source["branch_ref"]
+    ref = str(source.get("repository_ref") or "")
+    stable_ref = f"mawsource://code-source/{ref}" if ref else f"mawsource://component/{key}"
+    result = {"mode": "external_git", "branch_scoped": True, "repository_ref": ref,
+              "component_key": key, "source_ref": stable_ref}
+    try:
+        if not isinstance(branch, str) or not literal_head_ref(branch) or source.get("mode") != "external_git":
+            raise ValueError("seed_component_branch_ref_invalid")
+        if source.get("ref") != stable_ref:
+            raise ValueError("seed_component_source_ref_mismatch")
+        registration = (code_sources.get("code_sources") or {}).get(ref, {}) if ref else source
+        expected = repository_identity(str(registration.get("repository_url") or ""))
+        bindings = component_bindings.get("component_sources") or {}
+        binding = bindings.get(key) or {}
+        raw = binding.get("directory_path")
+        if not raw or not Path(raw).is_absolute():
+            raise ValueError("external_git_component_source_unbound")
+        directory = Path(raw)
+        if any(p.is_symlink() for p in (directory, *directory.parents)):
+            raise ValueError("seed_component_source_directory_symlink_forbidden")
+        directory = directory.resolve(strict=True)
+        others = [value for name, value in bindings.items() if name != key]
+        others.extend((registry_bindings.get("code_source_bindings") or {}).values())
+        if any(value.get("directory_path") and Path(value["directory_path"]).resolve() == directory
+               for value in others if isinstance(value, dict)):
+            raise ValueError("seed_component_source_directory_in_use")
+        git_root = run_git(["rev-parse", "--show-toplevel"], directory, check=False)
+        if not git_root or Path(git_root).resolve() != directory:
+            raise ValueError("seed_component_source_directory_must_be_git_root")
+        if run_git(["rev-parse", "--show-superproject-working-tree"], directory):
+            raise ValueError("seed_component_submodule_unsupported")
+        actual = run_git(["remote", "get-url", "origin"], directory, check=False)
+        if repository_identity(actual) != expected or binding.get("bound_repository_identity", expected) != expected:
+            raise ValueError("seed_component_source_repository_mismatch")
+        if run_git(["symbolic-ref", "--quiet", "HEAD"], directory, check=False) != branch:
+            raise ValueError("seed_component_source_branch_mismatch")
+        subpath = str(source.get("repository_subpath") or ".")
+        relative = Path(subpath)
+        target = directory / relative
+        if (relative.is_absolute() or {"..", ".git"}.intersection(relative.parts) or chr(92) in subpath
+                or not target.is_dir() or target != target.resolve()):
+            raise ValueError("seed_component_source_subpath_missing")
+        head = resolve_commit(directory, "HEAD")
+        if resolve_commit(directory, branch) != head or run_git(["symbolic-ref", "--quiet", "HEAD"], directory, check=False) != branch:
+            raise ValueError("seed_component_source_branch_mismatch")
+        return {**result, "status": "ready", "root": directory, "repository_identity": expected,
+                "branch_ref": branch, "branch": branch.removeprefix("refs/heads/"),
+                "source_head_sha": head, "candidate_commit": head, "tracked_path": subpath,
+                "dirty": bool(run_git(["status", "--porcelain"], directory))}
+    except ValueError as exc:
+        return {**result, "status": "blocked", "error": str(exc)}
+    except (OSError, RuntimeError):
+        return {**result, "status": "blocked", "error": "external_git_component_source_not_ready"}
+
+
 def component_source_context(
     root: Path,
     component: Dict[str, Any],
     code_sources: Dict[str, Any],
     code_source_bindings: Dict[str, Any],
     outer_candidate: str,
+    component_sources: Optional[dict] = None,
 ) -> Dict[str, Any]:
     source = component.get("source") if isinstance(component.get("source"), dict) else {}
+    if source.get("branch_ref", "") != "":
+        return branch_source_context(component, code_sources, code_source_bindings, component_sources or {})
     if str(source.get("mode") or "embedded") != "external_git":
         return {
             "mode": "embedded",
@@ -262,10 +329,11 @@ def source_latest_check(context: Dict[str, Any], *, required: bool, no_fetch: bo
         return {"status": "skipped", "message": "当前源码无需单独远端最新门禁。"}
     source_root = Path(context["root"])
     branch = str(context.get("branch") or "main")
-    remote_ref = f"origin/{branch}"
+    remote_ref = f"refs/remotes/origin/{branch}" if context.get("branch_scoped") else f"origin/{branch}"
+    requested = f"{context['branch_ref']}:{remote_ref}" if context.get("branch_scoped") else branch
     if not no_fetch:
         fetch = subprocess.run(
-            ["git", "fetch", "--prune", "origin", branch],
+            ["git", "fetch", "--prune", "origin", requested],
             cwd=str(source_root),
             text=True,
             stdout=subprocess.PIPE,
@@ -273,7 +341,7 @@ def source_latest_check(context: Dict[str, Any], *, required: bool, no_fetch: bo
             check=False,
         )
         if fetch.returncode != 0:
-            return {"status": "blocked", "message": fetch.stderr.strip() or f"无法 fetch 外部代码源 {remote_ref}"}
+            return {"status": "blocked", "message": f"无法 fetch 外部代码源 {remote_ref}"}
     if not git_success(["rev-parse", "--verify", f"{remote_ref}^{{commit}}"], source_root):
         return {"status": "blocked", "message": f"无法解析外部代码源发布分支 {remote_ref}"}
     remote_commit = resolve_commit(source_root, remote_ref)
@@ -565,7 +633,7 @@ def plan_component(
         state_path_for_read = state_path
     state, state_error = read_state(state_path_for_read)
     deployed_commitish = str((state or {}).get("source_commit") or deployed_commit_from_state(state))
-    component_candidate = str(source_context.get("candidate_commit") or candidate)
+    component_candidate = str(source_context.get("candidate_commit") or ("" if source_context.get("branch_scoped") else candidate))
     paths = (
         [str(source_context.get("tracked_path") or ".")]
         if source_context.get("mode") == "external_git"
@@ -589,6 +657,10 @@ def plan_component(
         "reason": "",
     }
 
+    if source_context.get("branch_scoped") and source_context.get("status") == "ready":
+        for field in ("component_key", "source_ref", "branch_ref", "repository_identity", "source_head_sha"):
+            item[field] = source_context[field]
+
     if state_error:
         item["decision"] = "blocked"
         item["reason"] = state_error
@@ -610,6 +682,13 @@ def plan_component(
         item["dirty_entries"] = dirty.splitlines()
         item["dirty_snapshot_id"] = dirty_snapshot_id(source_root, dirty.splitlines())
 
+    if state and (item.get("branch_ref") or state.get("branch_ref")) and any(
+        state.get(field) != item.get(field) for field in ("component_key", "source_ref", "branch_ref", "repository_identity")
+    ):
+        item["decision"] = "include"
+        item["reason"] = "目标状态使用不同组件代码源或分支，需要建立对应发布回执。"
+        return item
+
     if not deployed_commitish:
         item["decision"] = "include"
         item["reason"] = "目标环境没有该组件发布版本记录。"
@@ -630,6 +709,13 @@ def plan_component(
     if deployed != component_candidate and not is_ancestor(source_root, deployed, component_candidate):
         item["decision"] = "blocked"
         item["reason"] = "发布状态比候选提交更新或已分叉；需要人工确认发布基线。"
+        return item
+    if item.get("branch_ref") and (
+        not re.fullmatch(r"[0-9a-f]{64}", str(state.get("artifact_sha256") or ""))
+        or state.get("source_head_sha") != deployed_commitish
+    ):
+        item["decision"] = "include"
+        item["reason"] = "分支发布状态缺少完整提交或对应制品 SHA-256，需要重新核验。"
         return item
     if dirty or (state or {}).get("dirty_worktree"):
         item["decision"] = "include"
@@ -699,7 +785,13 @@ def write_success_state(root: Path, plan: Dict[str, Any], record_path: str = "",
             "verified": True,
             "notes": "Written by ops/scripts/plan-release-components.py --record-success after a successful release.",
         }
-        if worktree.get("dirty") or item.get("dirty_worktree"):
+        if item.get("branch_ref"):
+            for field in ("component_key", "source_ref", "branch_ref", "repository_identity", "source_head_sha", "artifact_sha256"):
+                payload[field] = item[field]
+            payload["source_branch"] = item["branch_ref"]
+        elif item.get("artifact_sha256"):
+            payload["artifact_sha256"] = item["artifact_sha256"]
+        if item.get("dirty_worktree") or (not item.get("branch_ref") and worktree.get("dirty")):
             payload.update(
                 {
                     "dirty_worktree": True,
@@ -726,7 +818,7 @@ def write_success_state(root: Path, plan: Dict[str, Any], record_path: str = "",
 
 def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
     root = Path(args.root).expanduser().resolve()
-    releases, environments, components_doc, deployments, code_sources, code_source_bindings = load_configs(args, root)
+    releases, environments, components_doc, deployments, code_sources, code_source_bindings, component_sources = load_configs(args, root)
     requested_target, phrase_all = release_all_target(args.target or "", releases)
     all_components = bool(getattr(args, "all_components", False) or phrase_all)
     target = args.environment or requested_target or (
@@ -825,6 +917,7 @@ def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
             code_sources,
             code_source_bindings,
             candidate,
+            component_sources,
         )
         source_check = source_latest_check(
             source_context,
@@ -863,6 +956,29 @@ def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
             successful = list(plan["included_components"])
         if set(successful) - set(plan["included_components"]):
             raise RuntimeError("成功组件必须属于本次实际待发布名单，不能记录跳过、失败或范围外组件。")
+        files = {}
+        for spec in args.artifact_file:
+            key, sep, path = spec.partition("=")
+            if not sep or not path or key in files or key not in successful:
+                raise RuntimeError("--artifact-file 需要唯一的成功组件 APP_KEY=FILE。")
+            files[key] = Path(path)
+        for item in plan["components"]:
+            if item["app_key"] not in successful:
+                continue
+            if item.get("branch_ref") and item.get("dirty_worktree"):
+                raise RuntimeError("分支组件含未提交的制品来源变化，无法登记精确源码提交。")
+            artifact = files.get(item["app_key"])
+            if artifact is None:
+                if item.get("branch_ref"):
+                    raise RuntimeError("记录分支组件需要从 --artifact-file APP_KEY=FILE 读取已交付制品。")
+                continue
+            if not artifact.is_file():
+                raise RuntimeError("--artifact-file 必须指向已交付的常规文件。")
+            digest = hashlib.sha256()
+            with artifact.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            item["artifact_sha256"] = digest.hexdigest()
         plan["recorded_state_files"] = write_success_state(root, plan, args.record_path or "", successful)
 
     return plan

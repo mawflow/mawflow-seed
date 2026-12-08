@@ -15,6 +15,7 @@ from .component_configuration import plan_component_governance
 from .component_governance import (_component_context, _revision, component_references,
                                    governance_guard, inspect_component_governance)
 from .file_transactions import atomic_write, bounded_path, read_text, recover_file_transaction, public_transaction_file
+from .repository_identity import shared_binding_key
 from .project_topology import plan_code_source_binding, plan_code_source_unbind, plan_source_registry_consolidation
 
 
@@ -34,6 +35,7 @@ def plan_governance_operation(root: Path, payload: dict[str, Any]) -> tuple[dict
             repository_url=str(payload.get("repository_url") or ""),
             repository_subpath=str(payload.get("repository_subpath") or ""),
             default_branch=str(payload.get("default_branch") or ""),
+            branch_ref=payload.get("branch_ref", ""),
             source_root=str(payload.get("source_root") or ""), adopt=payload.get("adopt") is True, enabled=False)
     else:
         context = _component_context(root, key)
@@ -52,13 +54,13 @@ def plan_governance_operation(root: Path, payload: dict[str, Any]) -> tuple[dict
                 raise ValueError("seed_component_references_block_removal")
             public, private = plan_component_remove(root, key=key)
         elif action == "source.bind":
-            repository_ref = str(context["source"].get("repository_ref") or "")
+            repository_ref = shared_binding_key(context["source"])
             planner = plan_code_source_binding if repository_ref else plan_component_source_binding
             public, private = planner(
                 root, key=repository_ref or key, directory_path=str(payload.get("directory_path") or ""),
                 git_access_profile_ref=str(payload.get("git_access_profile_ref") or ""))
         elif action == "source.unbind":
-            repository_ref = str(context["source"].get("repository_ref") or "")
+            repository_ref = shared_binding_key(context["source"])
             planner = plan_code_source_unbind if repository_ref else plan_component_source_unbind
             public, private = planner(root, key=repository_ref or key)
         elif action == "source.consolidate":
@@ -72,6 +74,7 @@ def plan_governance_operation(root: Path, payload: dict[str, Any]) -> tuple[dict
             guard["binding_candidate"] = {"directory_path": str(candidate),
                 "repository_url": context["registered_source"].get("repository_url") or context["source"].get("repository_url"),
                 "repository_subpath": context["source"].get("repository_subpath", ""),
+                "branch_ref": context["source"].get("branch_ref", ""),
                 "head": _git(candidate, "rev-parse", "--verify", "HEAD")}
         private.get("seed_change_plan", private)["governance_guard"] = guard
     # Legacy lifecycle plans may contain resolved local paths. Public operation
@@ -86,9 +89,9 @@ def plan_governance_operation(root: Path, payload: dict[str, Any]) -> tuple[dict
                           for w in [*private_change.get("private_writes", []), *private.get("private_file_writes", [])]],
                   effect_status="not_verified", source_files_deleted=False)
     if action in {"source.bind", "source.unbind"}:
-        repository_ref = str(context["source"].get("repository_ref") or "")
+        repository_ref = shared_binding_key(context["source"])
         public["affected_components"] = [c["key"] for c in context["projection"]["configs"][".maw/components.yaml"]["components"]
-            if c.get("key") == key or repository_ref and (c.get("source") or {}).get("repository_ref") == repository_ref]
+            if c.get("key") == key or repository_ref and shared_binding_key(c.get("source") or {}) == repository_ref]
     if action == "source.consolidate":
         public["affected_components"] = [c["key"] for c in context["projection"]["configs"][".maw/components.yaml"]["components"]
             if (c.get("source") or {}).get("mode") == "external_git"]

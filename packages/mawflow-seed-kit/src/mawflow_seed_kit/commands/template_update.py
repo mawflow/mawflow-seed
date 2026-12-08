@@ -26,6 +26,10 @@ ENTRIES = {"AI_START_HERE.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "CHATGPT.m
 MANAGED = {".maw/agent-entry.yaml", ".maw/agent-rules.yaml", ".maw/agent-context.md", ".maw/project-doctor.yaml", ".maw/testing.yaml"}
 # Exact shared-protocol assets; project facts and business files stay protected.
 LIFECYCLE_FILES = {
+    "ops/scripts/plan-release-components.py", "ops/lib/seed_git_identity.py",
+    "docs/capabilities/component-branch-sources.md",
+    "docs/template-migrations/20261209-component-branch-sources.md",
+    ".maw-template/upgrades/20261209-component-branch-sources.yaml",
     "docs/standards/README.md", "docs/standards/execution-protocol.md",
     "docs/standards/examples/execution-task.yaml", ".maw/schemas/standards-catalog.schema.json",
     "docs/template-migrations/20261019-standards-execution.md",

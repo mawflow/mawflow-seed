@@ -5,11 +5,13 @@ from pathlib import Path
 import re
 from typing import Any
 
+from .repository_identity import shared_binding_key
 from .catalog import contract_fingerprint
 from .changes import apply_change_plan, plan_change_set
 from .compiler import compile_project_definition
 from .components import (
     KEY_PATTERN,
+    _check_branch_owners,
     _git_output,
     _repository_identity,
     _validate_external_directory,
@@ -97,10 +99,11 @@ def _change(
     )
 
 
-def default_managed_clone_path(root: Path | str, source_key: str) -> Path:
+def default_managed_clone_path(root: Path | str, source_key: str, *, branch_scoped: bool = False) -> Path:
     project_root = _root(root)
     key = _key(source_key, "seed_code_source_key_invalid")
-    return project_root / ".local" / "code-sources" / key
+    directory = project_root / ".local" / "code-sources"
+    return directory / ".component-worktrees" / key if branch_scoped else directory / key
 
 
 def plan_subproject_upsert(
@@ -218,6 +221,7 @@ def plan_code_source_binding(
         repository_url=str(source.get("repository_url") or ""),
         project_root=project_root,
     )
+    _check_branch_owners(directory, projection)
     return _change(
         project_root,
         projection,
@@ -434,7 +438,7 @@ def plan_source_registry_consolidation(root: Path | str) -> tuple[dict[str, Any]
     legacy_groups: dict[str, list[tuple[str, dict[str, Any], dict[str, Any]]]] = {}
     for component_key, component in components.items():
         source = component.get("source") if isinstance(component.get("source"), dict) else {}
-        if source.get("mode") != "external_git" or source.get("repository_ref"):
+        if source.get("mode") != "external_git" or source.get("repository_ref") or source.get("branch_ref"):
             continue
         identity = _repository_identity(str(source.get("repository_url") or ""))
         legacy_groups.setdefault(identity, []).append((component_key, component, source))
@@ -538,7 +542,8 @@ def inspect_project_sources(root: Path | str, *, include_local: bool = True) -> 
             and component["source"].get("repository_ref") == source_key
         )
         binding = bindings.get(source_key)
-        status = "unbound"
+        scoped_only = bool(component_keys) and all(components[k]["source"].get("branch_ref") for k in component_keys)
+        status = "component_scoped" if scoped_only else "unbound"
         error = ""
         local: dict[str, Any] = {}
         if binding:
@@ -578,8 +583,10 @@ def inspect_project_sources(root: Path | str, *, include_local: bool = True) -> 
     legacy: list[dict[str, Any]] = []
     for component_key, component in sorted(components.items()):
         source = component.get("source") if isinstance(component.get("source"), dict) else {}
-        if source.get("mode") != "external_git" or source.get("repository_ref"):
+        if source.get("mode") != "external_git" or shared_binding_key(source):
             continue
+        registered = _code_sources(projection).get(source.get("repository_ref"), {})
+        url = registered.get("repository_url") or source.get("repository_url") or ""
         binding = legacy_bindings.get(component_key)
         status = "unbound"
         error = ""
@@ -589,8 +596,8 @@ def inspect_project_sources(root: Path | str, *, include_local: bool = True) -> 
             try:
                 validated, _ = _validate_external_directory(
                     directory,
-                    repository_url=str(source.get("repository_url") or ""),
-                    project_root=project_root,
+                    repository_url=url, repository_subpath=str(source.get("repository_subpath") or ""),
+                    branch_ref=source.get("branch_ref", ""), project_root=project_root,
                 )
                 status = "bound"
                 local = {
@@ -606,10 +613,13 @@ def inspect_project_sources(root: Path | str, *, include_local: bool = True) -> 
         legacy.append({
             "component_key": component_key,
             "source_ref": str(source.get("ref") or ""),
-            "repository_url": str(source.get("repository_url") or ""),
+            "repository_url": url,
+            "branch_ref": source.get("branch_ref", ""),
+            "repository_ref": source.get("repository_ref", ""),
+            "default_branch": source.get("default_branch", ""),
             "status": status,
             "error": error,
-            "default_managed_clone_path": str(default_managed_clone_path(project_root, component_key)),
+            "default_managed_clone_path": str(default_managed_clone_path(project_root, component_key, branch_scoped=bool(source.get("branch_ref")))),
             **({"local": local} if include_local else {}),
         })
     subprojects_raw = _configs(projection, ".maw/subprojects.yaml", "subprojects")
@@ -625,7 +635,7 @@ def inspect_project_sources(root: Path | str, *, include_local: bool = True) -> 
                 if str(component.get("subproject_ref") or "default") == subproject_key
             ),
         })
-    unbound_count = sum(item["status"] != "ready" for item in records) + sum(item["status"] != "bound" for item in legacy)
+    unbound_count = sum(item["status"] not in {"ready", "component_scoped"} for item in records) + sum(item["status"] != "bound" for item in legacy)
     return {
         "schema": "mawflow.project_source_hydration.v1",
         "status": "ready" if unbound_count == 0 else "needs_attention",
@@ -643,7 +653,7 @@ def inspect_project_sources(root: Path | str, *, include_local: bool = True) -> 
                 {
                     "key": item["key"],
                     "component_keys": item["component_keys"],
-                    "binding_required": item["status"] != "ready",
+                    "binding_required": item["status"] not in {"ready", "component_scoped"},
                 }
                 for item in records
             ],

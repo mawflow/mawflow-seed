@@ -43,8 +43,8 @@ def _json_print(payload: dict[str, Any] | list[dict[str, Any]]) -> None:
     print_json(payload)
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = CliParser(prog="mawflow", description="Seed project tools. Daily commands work offline without an account.")
+def build_parser(*, prog: str = "mawflow") -> argparse.ArgumentParser:
+    parser = CliParser(prog=prog, description="Seed project tools. Daily commands work offline without an account.")
     parser.add_argument("--version", action=JsonVersionAction, version=json.dumps(runtime_info(), ensure_ascii=False, sort_keys=True))
     parser.add_argument("-C", "--workdir", default="")
     parser.add_argument("--read-only", action="store_true", help="仅允许已审查零写入查询，拒绝保存计划和执行变更。")
@@ -224,11 +224,15 @@ def build_parser() -> argparse.ArgumentParser:
         command_parser.add_argument("--plan", action="store_true", help="Save and print the exact plan without applying it.")
         command_parser.add_argument("--plan-file", default="", help="Private plan path; defaults to .local/.maw/component-plan.json.")
 
-    def add_component_init_args(command_parser: argparse.ArgumentParser) -> None:
-        command_parser.add_argument("key")
+    def add_component_init_args(command_parser: argparse.ArgumentParser, *, adopt: bool = False) -> None:
+        if adopt:
+            command_parser.add_argument("path")
+            command_parser.add_argument("--key", required=True)
+        else:
+            command_parser.add_argument("key")
+            command_parser.add_argument("--path", default="")
         command_parser.add_argument("--type", dest="component_type", default="custom")
         command_parser.add_argument("--name", default="")
-        command_parser.add_argument("--path", default="")
         command_parser.add_argument("--subproject", default="default")
         command_parser.add_argument("--source-root", default="")
         command_parser.add_argument(
@@ -240,6 +244,7 @@ def build_parser() -> argparse.ArgumentParser:
         command_parser.add_argument("--repository-ref", default="")
         command_parser.add_argument("--repository-subpath", default="")
         command_parser.add_argument("--default-branch", default="")
+        command_parser.add_argument("--branch-ref", default="", help="Full Git head ref for a component-specific worktree")
         command_parser.add_argument("--source-directory", default="")
         command_parser.add_argument(
             "--source-origin",
@@ -259,12 +264,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_component_init_args(component_add_parser)
 
     component_adopt_parser = component_sub.add_parser("adopt", help="Adopt an existing directory without overwriting source files.")
-    component_adopt_parser.add_argument("path")
-    component_adopt_parser.add_argument("--key", required=True)
-    component_adopt_parser.add_argument("--type", dest="component_type", default="custom")
-    component_adopt_parser.add_argument("--name", default="")
-    component_adopt_parser.add_argument("--enable", action="store_true")
-    add_component_write_args(component_adopt_parser)
+    add_component_init_args(component_adopt_parser, adopt=True)
 
     for action in ("enable", "disable"):
         action_parser = component_sub.add_parser(action, help=f"{action.title()} a component without deleting its directory.")
@@ -327,8 +327,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 @guard_cli
-def main(argv: list[str] | None = None, *, authorize_upgrade: Callable[[], object] | None = None) -> int:
-    parser = build_parser()
+def main(argv: list[str] | None = None, *, authorize_upgrade: Callable[[], object] | None = None, prog: str = "mawflow") -> int:
+    parser = build_parser(prog=prog)
     args = parser.parse_args(argv)
     if args.read_only:
         from .readonly import readonly_allowed
@@ -344,7 +344,7 @@ def main(argv: list[str] | None = None, *, authorize_upgrade: Callable[[], objec
         _json_print(runtime_info())
         return 0
     if args.area == "capabilities":
-        _json_print({"schema": "mawflow.seed_cli.capabilities.v1", "version": runtime_info()["seed_version"], "runtime": runtime_info(), "profile": "seed-cli", "host_required": False, "daily_login_required": False, "capabilities": ["cli.read_only", "cli.output_contract.v1", "cli.runtime_info", "cli.doctor_summary", "project.init.current_directory", "project.init.existing_git", "project.init.idempotent", "component.lifecycle", "project.agent_context", "project.governance.v1", "project.upgrade.online_account_required"]})
+        _json_print({"schema": "mawflow.seed_cli.capabilities.v1", "version": runtime_info()["seed_version"], "runtime": runtime_info(), "profile": "seed-cli", "host_required": False, "daily_login_required": False, "capabilities": ["cli.read_only", "cli.output_contract.v1", "cli.runtime_info", "cli.doctor_summary", "project.init.current_directory", "project.init.existing_git", "project.init.idempotent", "component.lifecycle", "component_source_branch_ref_v1", "project.agent_context", "project.governance.v1", "project.upgrade.online_account_required"]})
         return 0
     if args.area == "project" and args.command == "upgrade" and args.execute and not args.rollback:
         try:
@@ -440,7 +440,7 @@ def main(argv: list[str] | None = None, *, authorize_upgrade: Callable[[], objec
             return 1
     if args.area == "component":
         try:
-            if args.command in {"init", "add"}:
+            if args.command in {"init", "add", "adopt"}:
                 result = component_init(
                     Path(args.root),
                     key=args.key,
@@ -454,22 +454,12 @@ def main(argv: list[str] | None = None, *, authorize_upgrade: Callable[[], objec
                     repository_ref=args.repository_ref,
                     repository_subpath=args.repository_subpath,
                     default_branch=args.default_branch,
+                    branch_ref=args.branch_ref,
+                    adopt=args.command == "adopt",
                     source_directory=Path(args.source_directory) if args.source_directory else None,
                     source_origin=args.source_origin,
                     git_access_profile_ref=args.git_access_profile,
                     enabled=args.enable,
-                    preview_only=args.plan,
-                    plan_file=Path(args.plan_file) if args.plan_file else None,
-                )
-            elif args.command == "adopt":
-                result = component_init(
-                    Path(args.root),
-                    key=args.key,
-                    component_type=args.component_type,
-                    name=args.name,
-                    path=args.path,
-                    enabled=args.enable,
-                    adopt=True,
                     preview_only=args.plan,
                     plan_file=Path(args.plan_file) if args.plan_file else None,
                 )

@@ -162,7 +162,7 @@ def hydrate_project(
         source_key = str(item.get("key") or "")
         if selected and source_key not in selected:
             continue
-        if item.get("status") == "ready":
+        if item.get("status") in {"ready", "component_scoped"}:
             continue
         actions.append({
             "kind": "code_source",
@@ -174,16 +174,19 @@ def hydrate_project(
         })
     for item in inspection.get("legacy_component_sources", []):
         component_key = str(item.get("component_key") or "")
-        if selected and component_key not in selected:
+        if selected and component_key not in selected and item.get("repository_ref") not in selected:
             continue
         if item.get("status") == "bound":
             continue
+        if item.get("branch_ref") and item.get("error"):
+            raise ValueError(item["error"])
         actions.append({
-            "kind": "legacy_component_source",
+            "kind": "component_branch_source" if item.get("branch_ref") else "legacy_component_source",
             "key": component_key,
             "repository_url": str(item.get("repository_url") or ""),
-            "default_branch": "",
-            "target": str(default_managed_clone_path(project_root, component_key)),
+            "branch_ref": item.get("branch_ref", ""),
+            "default_branch": (item.get("branch_ref") or "").removeprefix("refs/heads/") or item.get("default_branch", ""),
+            "target": item["default_managed_clone_path"],
             "action": "managed_clone",
         })
     if not execute:

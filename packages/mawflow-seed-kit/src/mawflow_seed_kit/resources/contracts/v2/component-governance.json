@@ -173,6 +173,7 @@
     "seed_component_adopt_directory_required",
     "seed_component_bare_repository_unsupported",
     "seed_component_binding_identity_legacy",
+    "seed_component_branch_ref_invalid",
     "seed_component_branch_roles_overlap",
     "seed_component_clone_directory_conflict",
     "seed_component_clone_failed",
@@ -244,6 +245,7 @@
     "seed_component_source_binding_ref_mismatch",
     "seed_component_source_binding_repository_mismatch",
     "seed_component_source_bindings_invalid",
+    "seed_component_source_branch_mismatch",
     "seed_component_source_customer_mirror_forbidden",
     "seed_component_source_directory_missing",
     "seed_component_source_directory_must_be_git_root",
@@ -630,5 +632,35 @@
     "seed_template_source_capability_unavailable",
     "seed_project_hydration_capability_unavailable",
     "seed_migration_capability_unavailable"
-  ]
+  ],
+  "branch_source_refs": {
+    "capability": "component_source_branch_ref_v1",
+    "introduced_seed_kit": "2.19.0",
+    "field": "components[].source.branch_ref",
+    "mode": "external_git",
+    "optional": true,
+    "value": "full refs/heads/<name> accepted by git check-ref-format; no short names, tags, revisions, refs/remotes or detached HEAD",
+    "repository_identity": "One direct repository_url or a declared repository_ref. Multiple component keys may share the same repository identity.",
+    "binding_with_ref": {
+      "local_map": "component_sources",
+      "key": "component key",
+      "scope": "separate, locally authorized Git root per component",
+      "required_match": "symbolic HEAD equals branch_ref"
+    },
+    "binding_without_ref": "Keep prior shared source binding and existing default_branch semantics.",
+    "source_ref": "Keep existing inline component URI or registered code-source URI.",
+    "consumer_gate": "Require capability on every source binding, clone, refresh, worktree-dependent operation and release planning path that uses branch_ref. Block an incompatible consumer before writes or fallback.",
+    "release_provenance": {
+      "source_head_sha": "full immutable commit object ID of selected source",
+      "artifact_sha256": "SHA-256 of actual published bytes",
+      "required_context": [
+        "component key",
+        "repository identity",
+        "branch_ref",
+        "source_head_sha",
+        "artifact_sha256"
+      ],
+      "owner": "release pipeline"
+    }
+  }
 }

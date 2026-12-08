@@ -18,6 +18,9 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mawflow-seed-kit")
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("catalog")
+    subparsers.add_parser("project", help="管理项目来源、组件拓扑和按需克隆")
+    subparsers.add_parser("capabilities", help="列出当前 Kit 可执行的能力")
+    subparsers.add_parser("component", help="注册、绑定和检查项目组件")
     standards = subparsers.add_parser("standards", help="六阶段规范导航、索引和任务声明")
     standards.add_argument("args", nargs=argparse.REMAINDER)
     components = subparsers.add_parser("components", help="组件详情与配置治理；保存不执行应用命令")
@@ -58,9 +61,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "standards":
         from .standards import main as standards_main
         return standards_main(argv[1:])
-    if argv and argv[0] == "project":
+    if argv and argv[0] in {"project", "component", "capabilities"}:
         from .commands.cli import main as project_main
-        return project_main(argv)
+        return project_main(argv, prog="mawflow-seed-kit")
     args = _parser().parse_args(argv)
     if args.command == "catalog":
         payload = public_catalog()

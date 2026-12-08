@@ -13,6 +13,7 @@ from typing import Any
 import yaml
 
 from .compiler import compile_project_definition
+from .repository_identity import shared_binding_key
 from .catalog import catalog, component_governance_contract
 from .components import _validate_external_directory
 from .file_transactions import bounded_path, digest, read_text
@@ -117,7 +118,7 @@ def _component_context(root: Path, key: str, projection: dict[str, Any] | None =
     repository_ref = str(source.get("repository_ref") or "")
     registered = _mapping(configs.get(".maw/code-sources.yaml", {}).get("code_sources", {}).get(repository_ref))
     binding = (_mapping(configs.get(".maw/code-source-bindings.yaml", {}).get("code_source_bindings", {}).get(repository_ref))
-               if repository_ref else _mapping(configs.get(".maw/component-sources.yaml", {}).get("component_sources", {}).get(key)))
+               if shared_binding_key(source) else _mapping(configs.get(".maw/component-sources.yaml", {}).get("component_sources", {}).get(key)))
     status, provenance = "embedded", "component.path"
     try:
         if source_mode == "external_git":
@@ -128,10 +129,10 @@ def _component_context(root: Path, key: str, projection: dict[str, Any] | None =
             raw_directory = Path(str(binding["directory_path"])).expanduser().absolute()
             if any(p.is_symlink() for p in (raw_directory, *raw_directory.parents)):
                 raise ValueError("seed_change_symlink_forbidden")
-            cache_key = (str(raw_directory), str(registered.get("repository_url") or source.get("repository_url") or ""))
+            cache_key = (str(raw_directory), str(registered.get("repository_url") or source.get("repository_url") or ""), str(source.get("branch_ref") or ""))
             cache = resolution_cache if resolution_cache is not None else {}
             if cache_key not in cache:
-                directory, _ = _validate_external_directory(str(raw_directory), repository_url=cache_key[1], repository_subpath="", project_root=root)
+                directory, _ = _validate_external_directory(str(raw_directory), repository_url=cache_key[1], branch_ref=cache_key[2], repository_subpath="", project_root=root)
                 cache[cache_key] = directory
             directory = cache[cache_key]
             from .repository_identity import repository_identity
@@ -222,6 +223,10 @@ def resolve_component_uri(root: Path | str, uri: str) -> Path:
     context = _component_context(Path(root).resolve(strict=True), match[1])
     source = context["roots"].get("source")
     if source is None:
+        if context["source"].get("branch_ref"):
+            for detail in context["diagnostics"]:
+                if detail["field"] == "source":
+                    raise ValueError(detail["code"])
         raise ValueError("seed_component_source_unbound")
     return _inside(source, match[2] or ".")
 
@@ -367,19 +372,24 @@ def _revision(context: dict[str, Any]) -> str:
 
 def governance_guard(context: dict[str, Any]) -> dict[str, Any]:
     roots = context["roots"]
+    expected_branch = context["source"].get("branch_ref") if context["binding_status"] == "bound" else ""
     return {"component_key": context["component"]["key"], "revision": _revision(context),
+            "expected_branch_ref": expected_branch,
             "worktree_heads": {str(path): _git(path, "rev-parse", "--verify", "HEAD")
                                for path in {context["root"], roots.get("worktree", context["root"])}}}
 
 
 def verify_governance_guard(root: Path, guard: dict[str, Any]) -> None:
     context = _component_context(root, str(guard["component_key"]))
+    if guard.get("expected_branch_ref") and (
+            context["source"].get("branch_ref") != guard["expected_branch_ref"] or context["binding_status"] != "bound"):
+        raise ValueError("seed_component_source_branch_mismatch")
     if _revision(context) != guard["revision"]:
         raise ValueError("seed_component_revision_conflict")
     if guard.get("binding_candidate"):
         candidate = guard["binding_candidate"]
         worktree, _ = _validate_external_directory(candidate["directory_path"], repository_url=candidate["repository_url"],
-            repository_subpath=candidate.get("repository_subpath", ""), project_root=root)
+            repository_subpath=candidate.get("repository_subpath", ""), branch_ref=candidate.get("branch_ref", ""), project_root=root)
         if _git(worktree, "rev-parse", "--verify", "HEAD") != candidate["head"]:
             raise ValueError("seed_component_worktree_conflict")
     if guard.get("configuration_field_ids"):
@@ -437,7 +447,9 @@ def _detail(context: dict[str, Any], git_cache: dict[str, dict[str, Any]], *, in
                    "repository_ref": str(source.get("repository_ref") or ""),
                    "repository_subpath": str(source.get("repository_subpath") or ""),
                    "default_branch": str(context["registered_source"].get("default_branch") or source.get("default_branch") or ""),
-                   "binding_model": "code_source" if source.get("repository_ref") else "component",
+                   "branch_ref": source.get("branch_ref", ""),
+                   "source_head_sha": observation.get("head", "") if source.get("branch_ref") and context["binding_status"] == "bound" else "",
+                   "binding_model": "code_source" if shared_binding_key(source) else "component",
                    "git_access_profile_ref": profile_ref,
                    "profile_bound": bool(context["binding"].get("git_access_profile_ref"))},
         "git": observation, "runtime": {"status": "unknown", "verified": False},

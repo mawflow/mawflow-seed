@@ -1,0 +1,23 @@
+schema_version: 1
+upgrade_key: 20261209-component-branch-sources
+title: 外部组件可选完整分支及独立工作树
+risk_level: T2
+status: active
+summary:
+- Seed Kit 2.19.0 候选在 Contract 2 增加 component_source_branch_ref_v1，保留省略分支的旧消费语义。
+- 使用显式分支的消费者先验证能力，按组件核对真实来源与产物摘要。
+source_template_files:
+- ops/scripts/plan-release-components.py
+- ops/lib/seed_git_identity.py
+- docs/capabilities/component-branch-sources.md
+- docs/template-migrations/20261209-component-branch-sources.md
+target_project_policy:
+  upgrade_mode: audit_first_then_incremental_merge
+  preserve_target_facts: true
+  protect: [existing component keys, code source registry, active worktrees, local bindings, credentials, release history]
+  forbidden:
+  - 静默改动旧分支、迁移私有绑定或覆盖用户工作树
+  - 以默认分支、同名标签或裸 SHA 替代显式分支
+validation:
+- python3 ops/scripts/check-seed-version-alignment.py --format json
+- 用当前 Kit 和两个临时合成工作树验证完整引用、目录隔离、失败及旧项目兼容

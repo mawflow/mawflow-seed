@@ -251,6 +251,9 @@ def _validate(field: str, value: object, rule: str) -> object:
         if (text or rule == "key") and not KEY_PATTERN.fullmatch(text):
             raise ValueError("seed_change_invalid_key")
         return text
+    if field == "source.branch_ref":
+        from .repository_identity import checked_branch_ref
+        return checked_branch_ref(value)
     if rule in {"git_ref", "git_ref_or_empty"}:
         if not text and rule.endswith("_or_empty"):
             return ""
@@ -957,6 +960,9 @@ def _apply_change_plan_locked(root: Path | str, plan: dict[str, Any], confirmati
         current = compile_project_definition(project_root)
         if current["fingerprint"] != plan.get("base_projection_fingerprint"):
             raise ValueError("seed_change_projection_conflict")
+        if plan.get("branch_binding_candidate"):
+            from .components import _validate_external_directory
+            _validate_external_directory(**plan["branch_binding_candidate"], project_root=project_root)
         if plan.get("governance_guard"):
             from .component_governance import verify_governance_guard
             verify_governance_guard(project_root, plan["governance_guard"])

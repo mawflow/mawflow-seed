@@ -1,13 +1,16 @@
 {
   "schema": "mawflow.seed_public_payload.v2",
-  "seed_version": "2.18.0",
+  "seed_version": "2.19.0",
   "contract_version": 2,
-  "contract_fingerprint": "sha256:58426102326b8dc72b7ab6867b4279e2b883473fb9d248fb243e971b483e3900",
+  "contract_fingerprint": "sha256:7fc7dd3724cde4a2058366a45be646b500d60bb3a02f47f8f4cd4c359e610e6b",
   "bom": {
-    "kit": "mawflow-seed-kit==2.18.0",
+    "kit": "mawflow-seed-kit==2.19.0",
     "contract": "seed-contract-v2"
   },
   "required_paths": [
+    "docs/capabilities/component-branch-sources.md",
+    "docs/template-migrations/20261209-component-branch-sources.md",
+    ".maw-template/upgrades/20261209-component-branch-sources.yaml",
     "docs/ai-coding/development-resources.md",
     "docs/capabilities/development-resource-coordination.md",
     "docs/template-migrations/20261010-development-resource-coordination.md",
@@ -108,6 +111,7 @@
     "ops/scripts/check-public-seed-workdir.py",
     "ops/scripts/plan-template-drift.py",
     "ops/scripts/plan-release-components.py",
+    "ops/lib/seed_git_identity.py",
     "ops/scripts/local-dev.sh",
     "ops/scripts/run-local-dev.py",
     "ops/lib/maw_config_loader.py",

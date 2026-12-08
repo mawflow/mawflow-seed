@@ -9,6 +9,7 @@ import subprocess
 import signal
 import time
 
+from .repository_identity import shared_binding_key, checked_branch_ref
 from .changes import _require_ignored
 from .component_governance import _component_context, _revision, _git, governance_guard, verify_governance_guard
 from .file_transactions import _lock, atomic_write, bounded_path
@@ -24,11 +25,16 @@ def plan_network(root, payload):
         raise ValueError("seed_component_external_git_required")
     action = payload["action"]
     source = context["registered_source"] or context["source"]
-    source_key = context["source"].get("repository_ref") or context["component"]["key"]
+    shared_key = shared_binding_key(context["source"])
+    source_key = shared_key or context["component"]["key"]
+    branch_ref = checked_branch_ref(context["source"].get("branch_ref", ""))
+    if branch_ref and context["binding_status"] == "invalid":
+        code = next((d["code"] for d in context["diagnostics"] if d["field"] == "source"), "seed_component_source_unbound")
+        raise ValueError(code)
     if action == "source.clone":
         if context["binding_status"] == "bound":
             raise ValueError("seed_component_source_already_bound")
-        relative = f".local/code-sources/{source_key}"
+        relative = f".local/code-sources/.component-worktrees/{source_key}" if branch_ref else f".local/code-sources/{source_key}"
         _require_ignored(root, relative + "/")
         target = bounded_path(root, relative)
         if target.exists():
@@ -45,10 +51,11 @@ def plan_network(root, payload):
         "writes": [{"root_ref": "project", "source_ref": relative, "existed": False}] if action == "source.clone" else [],
         "network_requested": True, "remote_verified": False, "source_files_deleted": False,
         "affected_components": [c["key"] for c in context["projection"]["configs"][".maw/components.yaml"]["components"]
-            if c["key"] == context["component"]["key"] or context["source"].get("repository_ref") and (c.get("source") or {}).get("repository_ref") == source_key]}
+            if c["key"] == context["component"]["key"] or shared_key and shared_binding_key(c.get("source") or {}) == shared_key]}
     private = {**public, "network_operation": {"action": action, "directory_path": str(target),
         "repository_url": _git(target, "remote", "get-url", "origin") if action == "source.refresh" else source.get("repository_url", ""),
-        "default_branch": source.get("default_branch", ""),
+        "branch_ref": branch_ref,
+        "default_branch": branch_ref.removeprefix("refs/heads/") or source.get("default_branch", ""),
         "git_access_profile_ref": payload.get("git_access_profile_ref") or context["binding"].get("git_access_profile_ref", "")},
         "governance_guard": governance_guard(context)}
     return public, private
@@ -130,6 +137,8 @@ def execute_git(operation, *, environment=None):
                 raise ValueError("seed_component_network_cancelled")
             if target.exists():
                 raise ValueError("seed_component_clone_directory_conflict")
+            if operation.get("branch_ref") and _git(temporary, "symbolic-ref", "-q", "HEAD") != operation["branch_ref"]:
+                raise ValueError("seed_component_source_branch_mismatch")
             temporary.rename(target)
         finally:
             if temporary.exists():
@@ -137,7 +146,11 @@ def execute_git(operation, *, environment=None):
     else:
         if _git(target, "remote", "get-url", "origin") != operation["repository_url"]:
             raise ValueError("seed_component_worktree_conflict")
-        returncode = _run_git(["git", "-C", str(target), "fetch", "--no-tags", "--no-recurse-submodules", "--", operation["repository_url"], "+refs/heads/*:refs/remotes/origin/*"], env, 120, cancelled)
+        branch_ref = checked_branch_ref(operation.get("branch_ref", ""))
+        if branch_ref and _git(target, "symbolic-ref", "-q", "HEAD") != branch_ref:
+            raise ValueError("seed_component_source_branch_mismatch")
+        refspec = "+" + branch_ref + ":refs/remotes/origin/" + branch_ref.removeprefix("refs/heads/") if branch_ref else "+refs/heads/*:refs/remotes/origin/*"
+        returncode = _run_git(["git", "-C", str(target), "fetch", "--no-tags", "--no-recurse-submodules", "--", operation["repository_url"], refspec], env, 120, cancelled)
         if returncode:
             raise ValueError("seed_component_remote_refresh_failed")
 
