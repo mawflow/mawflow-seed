@@ -42,6 +42,10 @@ read_contract:
 
 ## 验证与收口
 
-运行 `python3 -m pytest tests/test_update_notes.py -q`、`python3 ops/scripts/generate-update-notes.py check`、Git diff 与项目治理检查。说明生成条数、历史补录覆盖与警告、文档路径、来源状态，以及云端准备／实际同步／真人验收分别达到哪一层。
+生成动态后运行 `python3 ops/scripts/generate-update-notes.py check`，按项目约定复核文件差异和治理检查。只读预览时若尚无动态和生成页，说明缺口，不为通过检查而写入。
+
+`python3 -m pytest tests/test_update_notes.py -q` 是 Seed 源仓的维护测试。派生项目仅在已有对应测试和依赖时运行，否则使用项目已登记的验证方式，列明未覆盖项。
+
+说明生成条数、历史补录覆盖与警告、文档路径、来源状态，以及云端准备、实际同步、真人验收分别达到哪一层。
 
 用户最新明确要求优先；本指令不等同 `#发布` 的应用生产部署，不改变项目发布权限。

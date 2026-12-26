@@ -7,14 +7,18 @@ CLI 是项目治理的确定性入口；AI 指令是对话意图。不要把二�
 ```bash
 mkdir my-project && cd my-project
 git init
-mawflow project init .
+mawflow project init --root . --plan
+# 核对预览并授权后
+mawflow project init --root .
 ```
 
-已有 Git 仓库同样在根目录执行 `mawflow project init .`；命令会保留已有业务文件并建立 Seed。`mawflow project adopt` 是兼容别名。
+已有 Git 仓库同样在根目录执行 `mawflow project init --root .`；命令会保留已有业务文件并建立 Seed。`mawflow project adopt` 是兼容别名。
 
 初始化结果不含默认组件，只保留 `code/README.md`。旧 `--profile web-api/service/minimal` 参数暂时兼容，但与 `blank` 一样不再生成 `server/client`。
 
 ## 组件流程
+
+下列本地、外部代码源及兼容初始化示例针对同一 `api`，三选一。已登记的组件无需重复创建。
 
 ```bash
 # 统一添加入口：项目内新建或采纳、外部 Git 声明与当前设备绑定
@@ -91,10 +95,16 @@ python3 ops/scripts/plan-release-components.py 发布生产 \
 ```bash
 mawflow-seed-kit doctor agents .
 mawflow-seed-kit context . --agent codex --module <module-key> --max-chars 12000 --format markdown
+mawflow-seed-kit context . --agent workbuddy --task-kind review --format json
+mawflow-seed-kit context . --agent workbuddy_cli --task-kind review --format json
 mawflow-seed-kit context . --agent unknown --task-kind review --format json
 ```
 
 Agent 身份未知时统一使用 `AI_START_HERE.md`。静态 ready 只证明入口契约，通过真实会话验收后才能声明运行验证通过。
+
+## 模板漂移与授权
+
+`mawflow project drift --root .` 或 `python3 ops/scripts/plan-template-drift.py --format json` 只输出差异与复核项。仅经核验的平台主仓可从注册绑定的独立 Seed Git 目录读取固定提交。其它派生项目采用已验证公共稳定 tag 与同版本 Kit。来源或基线迁移先预览并验证，保留完整基线与单项采用记录。遇到 `seed_target_mismatch` 暂停升级，核对候选、分支和工作副本。按[派生升级指令](docs/ai-instructions/instructions/derived-template-drift-upgrade.md)在授权范围内继续。
 
 ## 阶段规范
 

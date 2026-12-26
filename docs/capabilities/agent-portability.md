@@ -22,7 +22,8 @@ Seed 2.8 保持 Contract 2。项目入口统一为 schema 3 / agent_protocol_ver
 | Claude Code | CLAUDE.md，导入 AI_START_HERE.md |
 | Gemini CLI | GEMINI.md，导入 AI_START_HERE.md |
 | Cursor | AGENTS.md |
-| WorkBuddy 桌面对话 | AGENTS.md，继续读取 AI_START_HERE.md |
+| WorkBuddy 桌面 | [WORKBUDDY.md](../../WORKBUDDY.md)，身份 `workbuddy` |
+| CodeBuddy Code / cbc | [WORKBUDDY.md](../../WORKBUDDY.md)，身份 `workbuddy_cli` |
 | ChatGPT Web / GitHub 源码阅读 | CHATGPT.md，用户显式给链接 |
 | 未识别 Agent / 手动启动 | AI_START_HERE.md |
 
@@ -62,12 +63,20 @@ README 与通用入口提供 CHATGPT.md 的相对链接，适用于公开或用�
 
 ## WorkBuddy 桌面对话
 
-当前研发验收优先级为 Codex 第一、WorkBuddy 第二；先完成 Seed 文件对话，再评估 CLI 派发。选择项目与分支后，从共享入口定界，修改前核对 owned paths、真实检查入口及授权。无需额外 CODEBUDDY.md，不复制第二套项目规则。若客户端未自动加载入口，显式要求读取 AI_START_HERE.md；文件存在与静态 ready 不证明自动加载。
+当前研发验收优先级为 Codex 第一、WorkBuddy 第二；桌面和命令行分别取证。选择项目与分支后，从共享入口定界，修改前核对 owned paths、真实检查入口及授权。无需额外 CODEBUDDY.md，不复制第二套项目规则。若客户端未自动加载入口，显式要求读取 WORKBUDDY.md；文件存在与静态 ready 不证明自动加载。
 
-`--agent WorkBuddy`、`work-buddy`、`Work Buddy`、`WorkBuddy Desktop` 明确解析为 workbuddy，复用 AGENTS.md。未知身份仍走 generic_fallback；不检测本机二进制猜身份，也不改变权限或全局模型。每次真实会话独立记录客户端版本、档位、实际模型标签和执行结果，静态 readiness 的 runtime_verified 仍为 false。
+`--agent WorkBuddy`、`work-buddy`、`Work Buddy`、`WorkBuddy Desktop` 明确解析为 workbuddy，通过 WORKBUDDY.md 进入共享规则。未知身份仍走 generic_fallback；不检测本机二进制猜身份，也不改变权限或全局模型。每次真实会话独立记录客户端版本、档位、实际模型标签和执行结果，静态 readiness 的 runtime_verified 仍为 false。
 
 核对派生项目版本时按需读取 `.maw/seed.lock` 与 `.maw/template-source.yaml`，分别报告 Contract、已应用 Seed/Kit 与当前解释器/工具版本。未读、缺失、截断分别记录；不因没读到具体版本断言文件不存在。事实导航不授权读取私有 Seed 源或自动升级目标项目。全仓递归 Glob 也是全仓搜索。
 
 跨会话接续使用 CHATGPT_TO_AI.md 的通用格式，把 task/run、基线、目标、允许/禁止路径、已完成动作、实际验证及未完成项保存到任务已有文件并提供可发现的手册链接。新任务先核对文件和 Git 是否变化，再推进未完成项；不依赖客户端私有历史、隐藏推理或整段聊天。来源事件追加，旧事件不覆盖；工具错误需保留原失败与恢复后结果。
 
 2026-10-22 的 Seed 2.17.0 blank 项目真实只读验收证明共享入口可用；一次递归 Glob 和一次版本依据漏读分别保留为边界偏差与导航缺口。小修改和跨会话接续以本轮后续验收回执为准，不能从静态测试推断完整兼容。公开稳定 Seed/Kit 发行、已安装 Host 升级、CLI 自动派发和真人验收分别记录。
+
+## WorkBuddy 专用入口与兼容
+
+桌面及 `codebuddy`、`cbc`、`codebuddy_code`、`codebuddy_cli` 从 [WORKBUDDY.md](../../WORKBUDDY.md) 读取差异。AGENTS.md 只作发现引导。两种身份指向同一个文件，未知工具按通用入口。客户端是否自动加载必须用独立会话验证。项目自带的 CODEBUDDY.md、.codebuddy 规则和命令保留，发现并存先人工核对，避免循环导入或扩大权限。升级预览只合并受管块，受管标记损坏或同 ID 规则冲突时先核对原文。
+
+`mawflow-seed-kit context . --agent workbuddy_cli --format markdown` 首屏列出最低限制和未读来源。按字符偏移补读，来源哈希改变则重新导出，必读完整也不代表已授权。以 `mawflow-seed-kit context . --agent workbuddy_cli --workbuddy-preview` 预览可选原生引导与四个命令，默认不安装，不修改插件、MCP 或记忆设置。关闭原生支持后仍可显式读取文件。项目只读时不写工作记录。
+
+受管执行器的 vendor 为 `codebuddy_code`，runner 为 `codebuddy_cli`。Seed 的身份与客户端执行模式分别选择。只读全禁写标记不覆盖禁读路径。核对实际读写、命令、测试与结果，拒绝、截断或无证据时不以退出码判通过。

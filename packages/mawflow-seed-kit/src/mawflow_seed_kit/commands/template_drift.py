@@ -7,8 +7,7 @@ import argparse
 import json
 import shutil
 import subprocess
-import sys
-import tempfile
+import re
 from pathlib import Path
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
@@ -16,6 +15,7 @@ from typing import Any, Dict, List, Optional
 import yaml
 
 
+from ..catalog import SEED_VERSION
 from .template_policy import load_domain, resolve_source, PolicyBlocked
 
 
@@ -67,7 +67,7 @@ def resolve_commit(repo: Path, ref: str) -> str:
     ]
     for candidate in candidates:
         proc = subprocess.run(
-            ["git", "rev-parse", "--verify", f"{candidate}^{{commit}}"],
+            ["git", "rev-parse", "--verify", "--end-of-options", f"{candidate}^{{commit}}"],
             cwd=str(repo),
             text=True,
             stdout=subprocess.PIPE,
@@ -189,14 +189,68 @@ def inspect_seed_contract(root: Path, repo: Path, target_commit: str) -> Dict[st
     }
 
 
+def _version_context(root: Path, source: dict, profile: str | None) -> dict:
+    # Only shared, non-secret identifiers belong in a portable report.
+    distribution = load_domain(root, "seed-distribution", profile=profile, local=False)
+    candidate = distribution.get("candidate") or {}
+    candidate = candidate if isinstance(candidate, dict) else {}
+    adoptions = []
+    for key, record in source.items():
+        if key.endswith("_adoption") and isinstance(record, dict) and record.get("capability"):
+            adoptions.append({k: record[k] for k in ("capability", "source_commit", "kit_version", "scope")
+                              if isinstance(record.get(k), str)})
+    return {
+        "operation_mode": "read_only",
+        "authorization_granted": False,
+        "current_session_prompt": "",  # Legacy clients must never get an executable instruction.
+        "review_steps": [],
+        "runtime_kit_version": SEED_VERSION,
+        "recorded_applied_version": str(source.get("applied_version") or ""),
+        "registered_candidate": {key: candidate[key] for key in ("source_commit", "seed_version")
+                                 if isinstance(candidate.get(key), str)},
+        "capability_adoptions": adoptions,
+    }
+
+
+def _target_conflicts(repo: Path, plan: dict) -> list[str]:
+    binding = plan.get("source_binding")
+    if not binding:
+        return []
+    target = plan["target_commit"]
+    binding["matches_target"] = binding["head"] == target
+    # An explicit immutable candidate can be inspected without checking it out.
+    if re.fullmatch(r"[0-9a-fA-F]{40}", plan["target_version"]):
+        return []
+    issues = []
+    if not binding["matches_target"]:
+        issues.append("checkout_differs_from_target")
+    if plan["target_version"] == "HEAD":
+        if binding["registered_branch"] and binding["branch"] != binding["registered_branch"]:
+            issues.append("checkout_off_registered_branch")
+        if plan["seed_contract"]["status"] == "ahead":
+            issues.append("checkout_older_than_project")
+        # A development HEAD may contain newer changes. A missing, unrelated
+        # or newer recorded candidate cannot certify a default HEAD as current.
+        candidate = plan["registered_candidate"].get("source_commit")
+        if candidate and (not re.fullmatch(r"[0-9a-fA-F]{40}", candidate) or subprocess.run(
+            ["git", "merge-base", "--is-ancestor", candidate, target], cwd=repo,
+            capture_output=True, timeout=30, check=False,
+        ).returncode != 0):
+            issues.append("registered_candidate_not_in_history")
+    return issues
+
+
 def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
     root = Path(args.root).expanduser().resolve()
     source = load_domain(root, "template-source", profile=args.profile).get("template_source", {})
+    shared_source = load_domain(root, "template-source", profile=args.profile, local=False).get("template_source", {})
+    context = _version_context(root, shared_source, args.profile)
     try:
         resolved = resolve_source(root, source, target_version=args.target_version or "",
                                   source_path=args.source_path, git_url=args.git_url or "", profile=args.profile)
     except PolicyBlocked as exc:
-        return {"schema": "mawflow.template_drift.plan.v2", "status": exc.status,
+        return {**context, "schema": "mawflow.template_drift.plan.v2", "status": exc.status,
+                "source_binding": exc.evidence.get("source_binding"),
                 "source_channel": exc.channel, "source_kind": "blocked", "git_url": "",
                 "target_version": args.target_version or str(source.get("version") or ""),
                 "target_commit": "", "applied_version": str(source.get("applied_version") or ""),
@@ -208,8 +262,17 @@ def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
     target_version = resolved["target_version"]
     applied_version = args.applied_version or str(source.get("applied_version") or "")
     try:
-        target_commit = resolve_commit(repo, target_version)
+        # Resolve the exact object that the source policy verified.
+        binding = resolved.get("source_binding")
+        if source_channel == "public_seed":
+            target_commit = resolved["release"]["commit"]
+        elif target_version == "HEAD":
+            target_commit = binding["head"]
+        else:
+            target_commit = resolve_commit(repo, target_version)
         plan: Dict[str, Any] = {
+            **context,
+            "source_binding": binding,
             "schema": "mawflow.template_drift.plan.v2",
             "source_channel": source_channel,
             "source_kind": source_kind,
@@ -227,6 +290,7 @@ def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
         }
 
         plan["release"] = resolved.get("release", {})
+        plan["target_conflicts"] = _target_conflicts(repo, plan)
         if source_channel == "public_seed" and plan["seed_contract"].get("status") == "ahead":
             plan.update(status="public_release_behind_project", message="项目 Seed 高于公共稳定版；保留现有版本，等待公共发布，不回退项目或转用内部源。", current_session_prompt="")
             return plan
@@ -239,21 +303,21 @@ def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
             plan["message"] = (
                 "template_source.applied_version is empty; initialize it after this template version is adopted."
             )
-            return add_prompt(plan, args.max_commits)
+            return _finish_review(plan)
 
         if not is_probably_commit(applied_version) and not (source_channel == "public_seed" and applied_version.startswith("v")):
             plan["status"] = "baseline_invalid"
             plan["message"] = (
                 "template_source.applied_version must be a commit SHA from this version onward."
             )
-            return add_prompt(plan, args.max_commits)
+            return _finish_review(plan)
 
         try:
             applied_commit = resolve_commit(repo, applied_version)
         except RuntimeError:
             plan.update(status="source_baseline_migration_required", current_session_prompt="",
                         message="当前基线不属于目标公开历史；先按版本、契约及发布载荷证据预览迁移，验证后再记录公开 commit，不猜测或清空旧基线。")
-            return plan
+            return _finish_review(plan)
         plan["applied_commit"] = applied_commit
 
         if applied_commit == target_commit:
@@ -271,7 +335,7 @@ def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
                     "Template commit baseline is current, but the project Seed "
                     "Contract requires a controlled migration."
                 )
-            return add_prompt(plan, args.max_commits)
+            return _finish_review(plan)
 
         applied_is_ancestor = (
             subprocess.run(
@@ -336,100 +400,43 @@ def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
             plan["ahead_count"] = left
             plan["behind_count"] = right
             plan["commit_range"] = f"{applied_commit}...{target_commit}"
-        return add_prompt(plan, args.max_commits)
+        return _finish_review(plan)
     finally:
         if tmp is not None:
             tmp.cleanup()
 
 
-def add_prompt(plan: Dict[str, Any], max_commits: int) -> Dict[str, Any]:
-    seed = plan.get("seed_contract") or {}
-    seed_status = seed.get("status")
-    plan["template_status"] = (
-        "up_to_date" if plan["status"] == "seed_contract_behind" else plan["status"]
-    )
-    if seed_status == "unavailable" and plan["status"] in {
-        "up_to_date", "behind", "baseline_missing"
-    }:
-        plan["status"] = "seed_contract_unavailable"
-        plan["message"] = (
-            "Source Seed Contract cannot be verified; stop automatic upgrade and "
-            "resolve the source .maw/seed.lock before claiming alignment."
-        )
-        plan["current_session_prompt"] = ""
-        return plan
-
-    migration_prompt = ""
-    if seed_status in {"behind", "missing", "contract_drift"}:
-        project_seed = seed.get("project") or {}
-        source_seed = seed.get("source") or {}
-        migration_prompt = f"""执行受控 Seed Contract 迁移：
-当前项目 Seed：{project_seed.get("seed_version") or "(missing)"}
-源模板 Seed：{source_seed.get("seed_version") or "(unavailable)"}
-源模板目标 commit：{plan["target_commit"]}
-目标契约版本：{source_seed.get("contract_version")}
-目标契约指纹：{source_seed.get("contract_fingerprint")}
-Seed Contract 状态：{seed_status}
-执行方式：必须将 .maw/seed.lock 和所需契约文件纳入迁移，先生成 preview 并完成隔离校验；按当前用户已有授权及目标项目确认机制应用，缺少必要授权时展示具体预览再确认。
-迁移目标：以本计划固定的源模板版本和指纹为准；先核对实际迁移工具的 Seed Kit 支持版本。工具无法迁移到目标契约时报告阻塞，不得只改锁文件版本号或宣称升级完成。
-保护边界：保留 README、code、真实 app_key、模块档案、发布配置、仓库映射、secrets、.local、较新的 schema_version、项目 profile/source 身份和项目生命周期 methodology。
-契约验收：应用后回读 .maw/seed.lock，重新运行本计划器并要求 seed_contract.status 为 current 或 ahead；模板 commit 的 behind_count 为 0 不能代替契约验收。
-工作台验收：项目空间健康检测另行核对项目 Seed 与本机 Seed Kit 的版本。源模板对齐但本机版本不同应分别报告；健康检测不可用时明确未验证，不擅自更换模板来源、升级宿主机或回退项目。"""
-
-    if plan["status"] == "seed_contract_behind":
-        plan["current_session_prompt"] = f"""{migration_prompt}
-目标项目仓库：当前 Codex 会话所在仓库
-完成要求：当前会话继续执行；两条版本线验收后按目标项目规则提交、推送，并按仓库级 mirror 有效计划同步。"""
-        return plan
-
-    if plan["status"] == "baseline_missing" and migration_prompt:
-        plan["current_session_prompt"] = (
-            f"模板历史基线缺失：只将 {plan['target_commit']} 作为本次采用目标，"
-            "不追溯猜测历史差异。完成契约迁移与验证后初始化 "
-            "template_source.applied_version，并重新运行本计划器确认两条版本线。\n"
-            + migration_prompt
-        )
-        return plan
-
-    if plan["status"] != "behind":
-        plan["current_session_prompt"] = ""
-        return plan
-
-    commits = (
-        "\n".join(f"- {line}" for line in plan["commits"][:max_commits]) or "- none"
-    )
-    plan[
-        "current_session_prompt"
-    ] = f"""执行当前会话模板增量升级（按项目长期指令，不自动读取 prompts）
-Seed 来源通道：{plan.get("source_channel") or "unknown_legacy"}
-源模板本机路径：<源模板本机路径，如本机会话可访问则填写；否则留空并使用 git 地址>
-源模板 git 地址：{plan["git_url"]}
-公开 Seed 仓：https://github.com/mawflow/mawflow-seed
-源模板版本：{plan["target_commit"]}
-当前模板基线：{plan.get("applied_commit") or plan["applied_version"]}
-模板落后提交数：{plan["behind_count"]}
-Seed Contract 状态：{(plan.get("seed_contract") or {}).get("status") or "unknown"}
-待同步提交范围：{plan["commit_range"]}
-待同步提交列表：
-{commits}
-来源规则：仅经身份校验的主仓读取已绑定 Seed 独立 Git 目录；其它项目只读取已验证公共稳定 tag 与同版本 Kit，本机覆盖和命令行参数不能越过此边界。
-目标项目仓库：当前 Codex 会话所在仓库
-执行方式：当前会话继续执行；不要只生成给另一个会话的提示词。
-升级范围：只同步上述提交范围内的模板能力；先审计仓库角色和 Seed 来源通道，再按取舍增量合并，不得整文件覆盖目标项目 README，不得误删目标项目已有 app_key、发布配置、仓库映射、secrets、.local 或项目私有规则。
-完成要求：采用模板能力后将 .maw/template-source.yaml 中的 template_source.applied_version 更新为 {plan["target_commit"]}；继续完成契约迁移及最终复检，两条版本线验收后按目标项目规则提交、推送，并按仓库级 mirror 有效计划同步。"""
-    if migration_prompt:
-        plan["current_session_prompt"] += "\n\n" + migration_prompt
-    plan["current_session_prompt"] += (
-        "\n最终复检：更新模板基线后重新运行本计划器，只有 status=up_to_date "
-        "且 seed_contract.status 为 current 或 ahead 才可声明升级完成；"
-        "若仍为 seed_contract_behind，当前会话继续完成上述契约迁移。"
-    )
+def _finish_review(plan: Dict[str, Any]) -> Dict[str, Any]:
+    """Describe differences only. Applying a change requires a separate authorized workflow."""
+    status = plan["status"]
+    plan["template_status"] = "up_to_date" if status == "seed_contract_behind" else status
+    contract = plan["seed_contract"]["status"]
+    if plan["target_conflicts"]:
+        plan.update(status="seed_target_mismatch",
+                    message="绑定工作副本与预期来源不一致。保留原分支和基线，核对登记来源后按完整提交号复查。")
+    elif status in {"up_to_date", "behind", "seed_contract_behind", "baseline_missing"}:
+        if contract == "unavailable":
+            plan.update(status="seed_contract_unavailable", message="源契约不可验证，保留现有基线。")
+            return plan
+        if status == "behind":
+            plan["review_steps"].append("review_template_delta")
+        elif status == "baseline_missing":
+            plan["review_steps"].append("review_missing_baseline")
+        if contract in {"behind", "missing", "contract_drift"}:
+            plan["review_steps"].append("preview_contract_migration")
+        if plan["review_steps"]:
+            plan["review_steps"].append("recheck_baselines")
     return plan
 
 
 def print_text(plan: Dict[str, Any]) -> None:
     print("Template drift plan")
     print(f"  status: {plan['status']}")
+    print("  operation_mode: read_only (no execution authorization)")
+    for key in ("runtime_kit_version", "recorded_applied_version", "source_binding", "registered_candidate",
+                "capability_adoptions", "target_conflicts", "review_steps"):
+        if key in plan:
+            print(f"  {key}: {json.dumps(plan[key], ensure_ascii=False)}")
     if plan.get("template_status"):
         print(f"  template_status: {plan['template_status']}")
     print(f"  source_channel: {plan.get('source_channel') or '(missing)'}")
@@ -464,12 +471,6 @@ def print_text(plan: Dict[str, Any]) -> None:
         print("Commits to review:")
         for line in plan["commits"]:
             print(f"  {line}")
-    if plan.get("current_session_prompt"):
-        print()
-        print("Current-session execution prompt:")
-        print("```text")
-        print(plan["current_session_prompt"])
-        print("```")
 
 
 class TemplateDriftError(RuntimeError):

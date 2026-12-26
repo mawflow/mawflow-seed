@@ -44,9 +44,10 @@ def _parser() -> argparse.ArgumentParser:
     context = subparsers.add_parser("context", help="导出有界、可追溯的共享任务上下文")
     context.add_argument("root", nargs="?", default=".")
     context.add_argument("--module", default="")
-    context.add_argument("--agent", default="", help="明确的 Agent 名称；未知或未提供时使用通用入口")
+    context.add_argument("--agent", default="", help="显式身份 workbuddy（桌面）、workbuddy_cli（codebuddy / cbc）等，未知身份使用通用入口")
     context.add_argument("--task-kind", choices=["development", "review", "delivery", "governance"], default="development")
     context.add_argument("--max-chars", type=int, default=12000)
+    context.add_argument("--workbuddy-preview", action="store_true", help="只预览可选原生入口和四个命令，不写文件")
     context.add_argument("--format", choices=["json", "markdown"], default="json")
     build = subparsers.add_parser("build")
     build.add_argument("root")
@@ -99,6 +100,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             payload = compile_project_definition(Path(args.target_or_root))
     elif args.command == "context":
+        if args.workbuddy_preview:
+            from .agent_context import workbuddy_preview
+            print(json.dumps(workbuddy_preview(args.root, native=True, commands=True), ensure_ascii=False, indent=2))
+            return 0
         payload = export_agent_context(args.root, module_key=args.module, task_kind=args.task_kind, max_chars=args.max_chars, agent_name=args.agent)
         if args.format == "markdown":
             print(render_agent_context(payload))

@@ -15,3 +15,5 @@
 - 本地开发开工、恢复与重任务前后按 `docs/ai-coding/development-resources.md` 检查资源和工作台/CLI；按需复用服务，跨项目重任务串行，通信失败回退项目文件。
 
 任务开工、恢复与收尾按 `docs/ai-coding/task-lifecycle.md` 执行；分别说明执行结果、业务关闭与资源回收，等待/失败/取消/交接也清点资源。
+
+WorkBuddy 桌面端（`workbuddy`）和命令行（`workbuddy_cli`、`codebuddy`、`cbc`）按 [专用入口](../WORKBUDDY.md) 读取共享规则。未自动发现时显式读取。

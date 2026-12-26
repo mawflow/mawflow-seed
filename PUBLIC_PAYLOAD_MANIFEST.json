@@ -1,10 +1,10 @@
 {
   "schema": "mawflow.seed_public_payload.v2",
-  "seed_version": "2.19.0",
+  "seed_version": "2.19.1",
   "contract_version": 2,
-  "contract_fingerprint": "sha256:7fc7dd3724cde4a2058366a45be646b500d60bb3a02f47f8f4cd4c359e610e6b",
+  "contract_fingerprint": "sha256:58025a3b801f8759c5c122af47d17fcdb96eecad0206dc00a990f4f3b158b6e4",
   "bom": {
-    "kit": "mawflow-seed-kit==2.19.0",
+    "kit": "mawflow-seed-kit==2.19.1",
     "contract": "seed-contract-v2"
   },
   "required_paths": [
@@ -363,7 +363,29 @@
     "packages/mawflow-seed-kit/src/mawflow_seed_kit/standard_scope.py",
     "packages/mawflow-seed-kit/src/mawflow_seed_kit/standard_selection.py",
     "packages/mawflow-seed-kit/src/mawflow_seed_kit/standard_binding.py",
-    "packages/mawflow-seed-kit/src/mawflow_seed_kit/commands/template_policy.py"
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/commands/template_policy.py",
+    "WORKBUDDY.md",
+    "tests/test_standards_decisions.py",
+    "tests/test_standard_handoff.py",
+    "tests/test_seed_portable_guidance.py",
+    "docs/standards/examples/deliver-preview.yaml",
+    "docs/standards/examples/delivery-ownership.yaml",
+    "docs/standards/examples/deploy-preview.yaml",
+    "docs/standards/examples/material-inventory.yaml",
+    "docs/standards/examples/modify-preview.yaml",
+    "docs/standards/examples/rejections/wrong-deploy-phase.yaml",
+    "docs/standards/examples/test-preview.yaml",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/git_identity.py",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/standard_handoff.py",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/standard_materials.py",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/WORKBUDDY.md",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/standards/examples/deliver-preview.yaml",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/standards/examples/delivery-ownership.yaml",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/standards/examples/deploy-preview.yaml",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/standards/examples/material-inventory.yaml",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/standards/examples/modify-preview.yaml",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/standards/examples/rejections/wrong-deploy-phase.yaml",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/standards/examples/test-preview.yaml"
   ],
   "forbidden_paths": [
     ".maw/secrets.yaml",

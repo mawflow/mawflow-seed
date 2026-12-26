@@ -15,9 +15,10 @@ from typing import Any
 import yaml
 
 from .task_lifecycle import validate_lifecycle
+from .standard_materials import inspect_materials, inspect_ownership
 from .standard_scope import validate_scope_paths
-from .standard_selection import FACTS, select_rules, validate_applicability
-from .standard_evidence import policy_issues, evidence_issues
+from .standard_selection import FACTS, select_rules, validate_applicability, phase_issues
+from .standard_evidence import policy_issues, evidence_issues, formal_verification, nonempty
 from .standard_binding import plan_binding, validate_binding, task_projection
 
 STANDARDS_EXECUTION_PROTOCOL = 1
@@ -28,7 +29,7 @@ KINDS = ("read_only", "modify", "test", "deploy", "deliver")
 AXES = ("implementation", "verification", "external_integration", "delivery",
         "deployment", "human_acceptance")
 STATES = {"pending", "partial", "passed", "failed", "not_applicable"}
-BLOCKED = {".git", ".local", ".ssh", "prompts", "archive", "runtime", "workspaces",
+BLOCKED = {".git", ".local", ".ssh", ".workbuddy", ".codebuddy", ".codex", "prompts", "archive", "runtime", "workspaces",
            "artifacts", "payload", "node_modules"}
 CATALOG = ".maw/standards.yaml"
 INDEX = "docs/standards/index.md"
@@ -74,6 +75,46 @@ def string_list(value: Any, allowed: set[str] | None = None) -> bool:
             and all(isinstance(item, str) and item for item in value)
             and len(value) == len(set(value))
             and (allowed is None or set(value) <= allowed))
+
+
+def adoption_report(root: Path, rules: list[dict]) -> dict:
+    """Compare optional project decisions by stable key. Do not assume adoption."""
+    ref = ".maw/standards-adoption.yaml"
+    try:
+        if not safe_path(root, ref).exists():
+            return {"status": "not_adopted"}
+        matrix = read_mapping(root, ref)
+    except (OSError, ValueError, yaml.YAMLError):
+        return {"status": "invalid"}
+    rows = matrix.get("rules")
+    if (matrix.get("schema") != "mawflow.standards_adoption.v1" or not isinstance(rows, list)
+            or any(not isinstance(row, dict) or not nonempty(row.get("rule_key")) for row in rows)):
+        return {"status": "invalid"}
+    by_key = {r["key"]: r for r in rules}
+    decisions = {}
+    duplicates = set()
+    for row in rows:
+        key = row["rule_key"]
+        if key in decisions:
+            duplicates.add(key)
+        decisions[key] = row
+    shared = by_key.keys() & decisions.keys()
+    gaps = {
+        "missing": sorted(by_key.keys() - decisions.keys()),
+        "extra": sorted(decisions.keys() - by_key.keys()),
+        "duplicates": sorted(duplicates),
+        "outdated": sorted(k for k in shared if (
+            decisions[k].get("rule_version") not in (None, by_key[k]["version"])
+            or decisions[k].get("enforcement") != by_key[k]["enforcement"])),
+        "version_unknown": sorted(k for k in shared if not decisions[k].get("rule_version")),
+        "pending": sorted(k for k in shared if decisions[k].get("decision") in (None, "", "pending")),
+        "not_connected": sorted(k for k in shared if decisions[k].get("decision") == "adopted"
+                                and (not nonempty(decisions[k].get("check_entrypoint"))
+                                     or decisions[k].get("integration_status") not in ("connected", "manual_review")
+                                     or (by_key[k]["enforcement"] == "script"
+                                         and decisions[k].get("integration_status") != "connected"))),
+    }
+    return {"status": "needs_review" if any(gaps.values()) else "aligned", **gaps}
 
 
 def inspect_catalog(root: Path) -> dict[str, Any]:
@@ -134,6 +175,8 @@ def inspect_catalog(root: Path) -> dict[str, Any]:
             issues.append("requirement_invalid:" + key)
         if rule.get("enforcement") not in {"documented", "manual", "script"}:
             issues.append("enforcement_invalid:" + key)
+        if "always_for_kinds" in rule and not string_list(rule["always_for_kinds"], set(KINDS)):
+            issues.append("mandatory_kinds_invalid:" + key)
         if "applicability" in rule and not validate_applicability(rule["applicability"]):
             issues.append("applicability_invalid:" + key)
         authority = rule.get("authority", "")
@@ -142,8 +185,41 @@ def inspect_catalog(root: Path) -> dict[str, Any]:
     return {"schema": "mawflow.standards_inspection.v1",
             "status": "blocked" if issues else "ready", "issues": sorted(set(issues)),
             "rules": rules, "phases": phases,
+            "adoption": adoption_report(root, rules) if not issues else {"status": "invalid_catalog"},
             "source_hash": digest(safe_path(root, CATALOG).read_bytes()),
             "summary": "规范目录有缺口。" if issues else "阶段规范目录及显式权威引用完整。"}
+
+
+DELIVERY_DEPTH = {
+    "small_change": ["scope_and_authorization", "affected_contracts", "focused_validation", "unverified_and_impact"],
+    "iteration": ["requirements_design_dependencies", "owned_paths_and_risks", "related_validation", "updated_project_facts"],
+    "formal_delivery": ["frozen_source_target_artifact", "authorization_and_recovery", "actual_candidate_readback", "handoff_and_independent_acceptance"],
+}
+
+
+def delivery_requirements(task_class: str, task_kind: str) -> list[str]:
+    if task_kind in ("deploy", "deliver"):
+        task_class = "formal_delivery"
+    return DELIVERY_DEPTH.get(task_class, [])
+
+
+def check_delivery(task: dict, issues: list[str], warnings: list[str]) -> dict:
+    required = delivery_requirements(task.get("task_class"), task.get("task_kind"))
+    refs = task.get("delivery_refs", {})
+    if not isinstance(refs, dict):
+        issues.append("delivery_refs_invalid")
+        refs = {}
+    missing = [key for key in required if not nonempty(refs.get(key))]
+    lifecycle = task.get("lifecycle")
+    complete = isinstance(lifecycle, dict) and lifecycle.get("outcome") == "succeeded"
+    status = "pending" if missing else "referenced"
+    if missing and "delivery_refs" not in task:
+        status = "not_adopted"
+        warnings.append("快照未采用分级交付引用，不能证明已完成对应交付物。")
+    if missing and complete and ("delivery_refs" in task or task.get("task_kind") in ("deploy", "deliver")):
+        issues.append("delivery_refs_incomplete")
+        status = "blocked"
+    return {"status": status, "required": required, "missing": missing}
 
 
 def context(root: Path, phase: str, task_class: str, task_kind: str,
@@ -153,14 +229,13 @@ def context(root: Path, phase: str, task_class: str, task_kind: str,
         return report
     if (phase and phase not in PHASES) or task_class not in CLASSES or task_kind not in KINDS:
         raise ValueError("task_selection_invalid")
+    if phase_issues(phase, task_kind):
+        return {"status": "blocked", "rules": [], "issues": ["operation_phase_mismatch"],
+                "summary": "部署和交付动作须分别在部署、交付阶段核对；只读评审使用 read_only。",
+                "changed_paths": [], "authorization_granted": False}
     selected, excluded = select_rules(report["rules"], phase, task_class, task_kind, facts)
-    depth = {
-        "small_change": ["scope_and_authorization", "affected_contracts", "focused_validation", "unverified_and_impact"],
-        "iteration": ["requirements_design_dependencies", "owned_paths_and_risks", "related_validation", "updated_project_facts"],
-        "formal_delivery": ["frozen_source_target_artifact", "authorization_and_recovery", "actual_candidate_readback", "handoff_and_independent_acceptance"],
-    }[task_class]
     return {**report, "rules": selected, "phase": phase, "task_class": task_class,
-            "delivery_depth": depth,
+            "delivery_depth": delivery_requirements(task_class, task_kind),
             "task_kind": task_kind, "authorization_granted": False,
             "facts": {} if facts is None else facts, "excluded_rules": excluded,
             "pending_applicability": [r["key"] for r in selected if r["selection"]["status"] == "pending_applicability"],
@@ -224,6 +299,55 @@ def render(root: Path, execute: bool = False, fingerprint: str = "") -> dict[str
             "summary": "规范索引已生成。" if execute else "只读预览；索引可由权威目录重建。"}
 
 
+def validate_authorization(root: Path, task: dict, scope: dict) -> tuple[list[str], dict]:
+    """Check only consistency of the declared scope, never grant authority."""
+    kind = task.get("task_kind")
+    authorization = task.get("authorization")
+    if not isinstance(authorization, dict):
+        authorization = {}
+    mode = authorization.get("mode")
+    issues, normalized = validate_scope_paths(scope, safe_path, root, read_only=mode == kind == "read_only")
+    issues.extend(phase_issues(task.get("phase"), kind))
+    if (mode not in ("read_only", "modify") or not nonempty(authorization.get("source_ref"))
+            or not nonempty(authorization.get("scope_ref"))):
+        issues.append("authorization_declaration_missing")
+    writes = normalized["write_paths"]
+    if (mode == "read_only" or kind == "read_only") and writes:
+        issues.append("read_only_has_write_paths")
+    actions = authorization.get("allowed_actions")
+    if mode == "read_only" and isinstance(actions, list) and any(
+            a in ("modify", "deploy", "deliver") for a in actions):
+        issues.append("read_only_actions_conflict")
+    if not string_list(actions) or kind not in actions:
+        issues.append("operation_outside_declared_authorization")
+    if kind in ("deploy", "deliver") and mode != "modify":
+        issues.append("external_operation_requires_modify_declaration")
+    if kind == "modify":
+        if mode != "modify":
+            issues.append("modification_requires_modify_declaration")
+        if not writes:
+            issues.append("modify_write_paths_missing")
+    if kind == "read_only" and mode != "read_only":
+        issues.append("read_only_mode_mismatch")
+    environments = authorization.get("environments")
+    if not string_list(environments) or scope.get("environment") not in environments:
+        issues.append("environment_outside_declared_authorization")
+    return issues, normalized
+
+
+def plan_task(root: Path, task: dict, facts: dict) -> dict:
+    scope = task.get("scope")
+    issues, _ = validate_authorization(root, task, scope if isinstance(scope, dict) else {})
+    if (task.get("phase") not in PHASES or task.get("task_class") not in CLASSES
+            or task.get("task_kind") not in KINDS or not nonempty(task.get("task_ref"))):
+        issues.append("task_selection_invalid")
+    if issues:
+        return {"status": "blocked", "issues": sorted(set(issues)), "changed_paths": [],
+                "authorization_granted": False, "summary": "任务阶段、授权或读写范围不一致。"}
+    selection = context(root, task["phase"], task.get("task_class", ""), task.get("task_kind", ""), facts)
+    return plan_binding(root, task, selection, safe_path, digest)
+
+
 def validate_task(root: Path, ref: str) -> dict[str, Any]:
     task = read_mapping(root, ref)
     issues: list[str] = []
@@ -250,24 +374,8 @@ def validate_task(root: Path, ref: str) -> dict[str, Any]:
         issues.append("environment_invalid")
     if not isinstance(scope.get("module_keys"), list):
         issues.append("modules_invalid")
-    path_issues, normalized_scope = validate_scope_paths(scope, safe_path, root)
-    issues.extend(path_issues)
-    writes = normalized_scope["write_paths"]
-    authorization = task.get("authorization") or {}
-    if not isinstance(authorization, dict):
-        authorization = {}
-    if (authorization.get("mode") not in {"read_only", "modify"}
-            or not authorization.get("source_ref") or not authorization.get("scope_ref")):
-        issues.append("authorization_declaration_missing")
-    if (authorization.get("mode") == "read_only" or task.get("task_kind") == "read_only") and writes:
-        issues.append("read_only_has_write_paths")
-    actions = authorization.get("allowed_actions", [])
-    if task.get("task_kind") in {"deploy", "deliver"} and task["task_kind"] not in actions:
-        issues.append("operation_outside_declared_authorization")
-    if task.get("task_kind") in {"deploy", "deliver"} and authorization.get("mode") != "modify":
-        issues.append("external_operation_requires_modify_declaration")
-    if scope.get("environment") not in authorization.get("environments", []):
-        issues.append("environment_outside_declared_authorization")
+    access_issues, normalized_scope = validate_authorization(root, task, scope)
+    issues.extend(access_issues)
     scope_hash = digest(json.dumps(scope, sort_keys=True, ensure_ascii=False).encode())
     issues.extend(policy_issues(task))
     evidence = task.get("evidence")
@@ -277,6 +385,7 @@ def validate_task(root: Path, ref: str) -> dict[str, Any]:
     keys: set[str] = set()
     valid: set[str] = set()
     verification_evidence: set[str] = set()
+    test_receipts = {}
     axes_with_evidence: set[str] = set()
     for item in evidence:
         if not isinstance(item, dict):
@@ -301,7 +410,8 @@ def validate_task(root: Path, ref: str) -> dict[str, Any]:
         if not path.is_file() or path.stat().st_size > MAX_BYTES:
             issues.append("evidence_missing_or_large:" + key)
             continue
-        if digest(path.read_bytes()) != item.get("content_hash"):
+        content = path.read_bytes()
+        if digest(content) != item.get("content_hash"):
             issues.append("evidence_changed:" + key)
             continue
         if (item.get("source_revision") != scope.get("source_revision")
@@ -319,6 +429,11 @@ def validate_task(root: Path, ref: str) -> dict[str, Any]:
         axes_with_evidence.add(axis)
         if axis == "verification":
             verification_evidence.add(key)
+            try:
+                test_receipts[key] = (item, json.loads(content))
+            except (ValueError, UnicodeError, RecursionError):
+                # A document or log is valid declarative evidence, not a test receipt.
+                pass
     states = task.get("states") or {}
     if not isinstance(states, dict):
         states = {}
@@ -338,16 +453,23 @@ def validate_task(root: Path, ref: str) -> dict[str, Any]:
         issues.append("empty_suites_are_not_passed")
     suite_keys: set[str] = set()
     for suite in suites:
-        if (not isinstance(suite, dict) or not suite.get("key")
+        if (not isinstance(suite, dict) or not nonempty(suite.get("key"))
                 or suite["key"] in suite_keys or suite.get("status") not in STATES):
             issues.append("suite_invalid")
             continue
         suite_keys.add(suite["key"])
-        if suite["status"] == "passed" and (not suite.get("evidence_refs")
+        if suite["status"] == "passed" and (not string_list(suite.get("evidence_refs"))
                 or not set(suite["evidence_refs"]) <= verification_evidence):
             issues.append("suite_evidence_missing")
-    if states.get("verification") == "passed" and any(s["status"] != "passed" for s in suites if isinstance(s, dict)):
+    if states.get("verification") == "passed" and any(s.get("status") != "passed" for s in suites if isinstance(s, dict)):
         issues.append("verification_overstates_suites")
+    formal = formal_verification(root, task, states, suites, test_receipts, safe_path, read_mapping)
+    if formal["status"] != "passed" and states.get("verification") == "passed":
+        warnings.append("仅校验测试声明，未核实正式执行回执：" + formal["status"])
+        if (task.get("task_kind") in ("deploy", "deliver") or task.get("task_class") == "formal_delivery"
+                or verification.get("require_formal")):
+            issues.append("formal_verification_required")
+
     def receipt_valid(receipt: Any, run_ref: str) -> bool:
         if not isinstance(receipt, dict):
             return False
@@ -378,7 +500,11 @@ def validate_task(root: Path, ref: str) -> dict[str, Any]:
     lifecycle_status = "not_adopted" if "lifecycle" not in task else "declaration_validated"
     if any(issue.startswith("lifecycle_") for issue in issues):
         lifecycle_status = "blocked"
+    delivery = check_delivery(task, issues, warnings)
+    if issues and formal["status"] == "passed":
+        formal["status"] = "blocked"
     return {"schema": "mawflow.standard_task_validation.v1",
+            "formal_verification": formal, "delivery": delivery,
             "status": "blocked" if issues else "declaration_validated",
             "issues": sorted(set(issues)), "warnings": warnings, "scope_hash": scope_hash,
             "valid_evidence_keys": sorted(valid), "authorization_granted": False,
@@ -391,12 +517,15 @@ def validate_task(root: Path, ref: str) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="六阶段规范导航、索引检查与任务声明核验")
-    parser.add_argument("command", choices=["check", "context", "render", "validate-task", "plan-task", "report-task"])
+    parser.add_argument("command", choices=["check", "context", "render", "validate-task", "plan-task", "report-task",
+                                           "inspect-materials", "inspect-ownership", "preview-handoff", "inspect-handoff"])
     parser.add_argument("--root", default=".")
     parser.add_argument("--phase", choices=PHASES, default="")
     parser.add_argument("--task-class", choices=CLASSES, default="small_change")
     parser.add_argument("--task-kind", choices=KINDS, default="modify")
     parser.add_argument("--input", default="")
+    parser.add_argument("--for-delivery", action="store_true", help="对指定交付目录执行严格归属检查")
+    parser.add_argument("--consumer-capability", default="", help="消费工具明确支持的资料版本协议")
     parser.add_argument("--fact", action="append", default=[], metavar="NAME=true|false")
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--expected-fingerprint", default="")
@@ -412,7 +541,19 @@ def main(argv: list[str] | None = None) -> int:
             facts[name] = value == "true"
         if args.execute and args.command != "render":
             raise ValueError("execute_only_for_render")
-        if args.command == "context":
+        if args.for_delivery and args.command != "inspect-ownership":
+            raise ValueError("delivery_check_requires_ownership")
+        if args.consumer_capability and args.command != "inspect-materials":
+            raise ValueError("capability_requires_materials")
+        if args.command in {"preview-handoff", "inspect-handoff"}:
+            from .standard_handoff import inspect_handoff
+            expected = args.expected_fingerprint if args.command == "inspect-handoff" else None
+            result = inspect_handoff(root, args.input, expected=expected)
+        elif args.command == "inspect-materials":
+            result = inspect_materials(read_mapping(root, args.input), args.consumer_capability, digest)
+        elif args.command == "inspect-ownership":
+            result = inspect_ownership(root, read_mapping(root, args.input), args.for_delivery, read_mapping, safe_path)
+        elif args.command == "context":
             result = context(root, args.phase, args.task_class, args.task_kind, facts)
         elif args.command == "render":
             result = render(root, args.execute, args.expected_fingerprint)
@@ -420,8 +561,7 @@ def main(argv: list[str] | None = None) -> int:
             result = validate_task(root, args.input)
         elif args.command == "plan-task":
             task = read_mapping(root, args.input)
-            selection = context(root, task.get("phase", ""), task.get("task_class", ""), task.get("task_kind", ""), facts)
-            result = plan_binding(root, task, selection, safe_path, digest)
+            result = plan_task(root, task, facts)
         elif args.command == "report-task":
             result = validate_task(root, args.input)
             result["projection"] = task_projection(read_mapping(root, args.input), result)
@@ -442,7 +582,7 @@ def main(argv: list[str] | None = None) -> int:
             for issue in result.get("issues", []):
                 print("- " + issue)
         else:
-            result.setdefault("next_action", "ai_takeover" if result["status"] == "blocked" else "continue")
+            result.setdefault("next_action", "ai_takeover" if result["status"] in {"blocked", "needs_review"} else "continue")
             result.setdefault("changed_paths", [])
             result.setdefault("evidence_refs", [])
             result.setdefault("log_path", "")

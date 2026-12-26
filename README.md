@@ -2,7 +2,7 @@
 
 MAWflow Seed 是安装在 AI 编程工作目录中的开源 AI Coding 项目导航系统。
 
-它帮助普通代码仓库清晰描述项目结构、模块边界、执行规则、验证入口和交付证据，让 Codex、Claude Code、Cursor、Gemini CLI 等本地 AI 编程工具能够在明确的项目上下文和约束下参与真实软件研发。
+它帮助普通代码仓库清晰描述项目结构、模块边界、执行规则、验证入口和交付证据，让 Codex、Claude Code、Cursor、Gemini CLI、WorkBuddy 桌面和 CLI 等本地 AI 编程工具能够在明确的项目上下文和约束下参与真实软件研发。
 
 仓库元数据和历史版本说明中可能使用 `Mawflow Seed`，本文统一使用公开产品名称 `MAWflow Seed`。
 
@@ -10,7 +10,7 @@ MAWflow Seed 是安装在 AI 编程工作目录中的开源 AI Coding 项目导�
 
 MAWflow Seed 不只是一个项目模板，也不只是一个演示仓库。
 
-从 v2.0.0 起，它同时是 MAWflow 项目定义协议的唯一开发源；当前统一候选版本为 v2.3.1：公开 Seed Git 与 `mawflow-seed-kit` 使用同一个完整 SemVer，Seed Contract 版本由 SemVer 主版本推导，三者共享同一 BOM 与契约指纹。重大升级必须三者同时推进；历史 `v0.2.x` tag 不改写。项目仓只保存事实，Project OS 是本地工作台随时可重建的投影。
+从 v2.0.0 起，它同时是 MAWflow 项目定义协议的唯一开发源。当前版本见 [TEMPLATE_VERSION](TEMPLATE_VERSION)。公开 Seed Git 与 `mawflow-seed-kit` 使用同一个完整 SemVer，Seed Contract 版本由 SemVer 主版本推导，三者共享同一 BOM 与契约指纹。重大升级必须三者同时推进；历史 `v0.2.x` tag 不改写。项目仓只保存事实，Project OS 是本地工作台随时可重建的投影。
 
 它是面向 AI 编程项目的仓库级导航层，用于帮助 AI 工具在修改文件前回答这些问题：
 
@@ -136,19 +136,19 @@ LICENSE
 
 ## 快速开始
 
-克隆公开 Seed 仓库：
+如需审阅或维护 Seed 源码，可以克隆公开仓库。创建业务项目请使用下一节的独立目录。
 
 ```bash
-git clone https://github.com/mawflow/mawflow-seed.git my-project
-cd my-project
+git clone https://github.com/mawflow/mawflow-seed.git mawflow-seed
+cd mawflow-seed
 ```
 
-如果已经安装 MAWflow CLI，推荐直接在新建或已有 Git 仓库中初始化：
+已安装兼容 MAWflow CLI 时，在自己的目录中初始化。已有仓库先审阅迁移范围和未提交改动。
 
 ```bash
 mkdir my-project && cd my-project
 git init
-mawflow project init .
+mawflow project init --root .
 mawflow project doctor --root .
 ```
 
@@ -169,7 +169,7 @@ CHATGPT_TO_AI.md
 如果要在已有 0.2.x 仓库中引入 Seed，不要复制文件或保留长期双写，必须使用一次性迁移事务：
 
 1. 创建或切换到安全的 Git 分支并保持工作区可审计。
-2. 运行 `mawflow project adopt --root .` 生成迁移预览。
+2. 运行 `mawflow project init --root . --plan` 生成迁移预览。
 3. 在本地工作台核对写入、删除、风险和精确确认串。
 4. 确认后原子应用并回读 Project Definition；失败自动回滚。
 5. 运行 `mawflow project doctor --root .`，确认项目可编辑。
@@ -194,8 +194,7 @@ CHATGPT_TO_AI.md
 │   ├── app-runtime.yaml
 │   └── agent-entry.yaml
 ├── code/
-│   ├── server/
-│   └── client/
+│   └── README.md
 ├── docs/
 │   ├── README.md
 │   ├── public-seed/
@@ -270,4 +269,4 @@ MAWflow Seed 使用 MIT License，具体内容见 `LICENSE`。
 
 ## 选择 Agent 入口
 
-[Codex / Cursor](AGENTS.md) · [Claude Code](CLAUDE.md) · [Gemini CLI](GEMINI.md) · [ChatGPT Web / GitHub 源码阅读](CHATGPT.md) · [通用入口](AI_START_HERE.md)。无法识别 Agent 时使用通用入口。网页 Agent 由用户显式提供入口链接与仓库目标分支或提交。
+[Codex / Cursor](AGENTS.md) · [WorkBuddy 桌面及 CLI](WORKBUDDY.md) · [Claude Code](CLAUDE.md) · [Gemini CLI](GEMINI.md) · [ChatGPT Web / GitHub 源码阅读](CHATGPT.md) · [通用入口](AI_START_HERE.md)。无法识别 Agent 时使用通用入口。网页 Agent 由用户显式提供入口链接与仓库目标分支或提交。

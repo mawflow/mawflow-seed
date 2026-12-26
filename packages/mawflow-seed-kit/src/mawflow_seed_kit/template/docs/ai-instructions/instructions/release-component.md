@@ -29,7 +29,7 @@
 
 `#发布全部`、`#发布：发布全部`、`#发布全部 到 <env>` 和 `#发布上线 全部` 复用本指令。按 `releases.defaults.default_environment` 或显式环境解析；全部仅指选定部署目标的 `component_refs` 候选，仍逐组件按上次成功提交和发布相关路径筛选，无变化跳过。多部署目标必须明确选择，空范围不解释为整个仓库。详见 `docs/capabilities/incremental-release-all.md`。
 
-规划命令：`python3 ops/scripts/plan-release-components.py '#发布全部 到 staging' --deployment-target <目标key> --format json`。规划不执行部署、不推进成功状态。实际发布后冻结原候选提交，使用 `--record-success --successful-component <实际成功且已验证的app_key>` 逐项记录；多组件必须明确列出成功者，失败者保留旧基线。状态按 `artifacts/release-state/<env>/<deployment_target_key>/<app_key>.json` 隔离，记录完整 `released_commit/source_commit`，外部代码源使用自身提交。部署范围改变、dirty测试快照、未知或冲突记录必须分别处理；仍执行生产来源、审计、SQL和回滚门，不能因“全部”扩大授权。
+先在获准的取源环境规划，例如 `python3 ops/scripts/plan-release-components.py '#发布全部 到 staging' --deployment-target customer-a-staging --format json`。规划不执行部署、不推进成功状态。严格只读不得 fetch 或写临时文件，未核验的来源不能通过生产门禁。实际执行前冻结原候选及目标范围。部署范围改变、dirty 测试快照、未知或冲突记录必须分别处理，仍执行生产来源、审计、SQL 和回滚门。
 
 ## 输入要求
 
@@ -37,29 +37,30 @@
 - 推荐输入：发布范围、commit hash、是否包含 SQL/迁移、SQL 文件或迁移命令、回滚要求、验证 URL 或健康检查命令。没有显式 commit 时，候选版本默认使用本地 `HEAD` 的 commit SHA；如果 `发布测试` 或 `发布上线` 时工作区存在未提交改动，发布计划和状态记录还必须记录 dirty 文件列表和 dirty snapshot 标识。
 - 可选输入：是否跳过构建、是否仅发布静态资源、发布时间窗口、审批人。
 - 缺失时处理：
-  - 如果缺少 `app_key`，但用户使用了 `发布测试`、`发布上线`、`发布生产` 或 `发布生成`，先读取聚合后的 `.maw/releases.yaml` 中 `releases.defaults.release_command_aliases`，确定环境和执行目标，再读取聚合后的 `.maw/environments.yaml` 中对应 `environments.<env>.remote_server.default_release_components` 得到候选范围；随后读取 `releases.defaults.version_tracking`，用 `ops/scripts/plan-release-components.py <口令>` 或等价流程按各组件已发布 commit 与本地候选 commit 的组件路径差异筛选实际发布名单。该字段为空、组件不存在、状态记录冲突或范围有歧义时，先向用户确认。
+  - 口令未指定 `app_key` 时，按 `releases.defaults.release_command_aliases` 解析环境和角色，从 `.maw/deployments.yaml` 确认唯一启用目标及其 `component_refs`。多个目标显式指定 `--deployment-target`。空、重复、越界或角色冲突时停止对应发布。
   - 如果缺少 `app_key` 且没有命中中文发布口令默认范围，先向用户确认，不要猜测发布组件。
   - 如果缺少目标环境，先读取聚合后的 `.maw/releases.yaml` 和 `code/<app_key>/.maw.component.yaml`；存在 `release.default_environment` 或 `releases.defaults.default_environment` 时，按默认环境执行并在发布计划中写明“默认发布环境”。配置没有默认环境时，先向用户确认。
-  - 如果最终说明已经给出完整 `release_commands` 和 `release_confirmation_prompt`，且用户回复“确认发布全部”“确认”“是”“全部发布”“立即发布”“发布生效”或复制 `#发布` 指令，视为发布确认；目标、环境、SQL 范围已经明确时，直接执行本指令。
-  - 如果 `release_confirmation_prompt` 已询问是否“确认发布全部”并列出多个 app_key，用户回复“确认发布全部/确认/是”即表示发布全部待发布组件；用户复制其中一条或多条 `#发布` 指令，就是选择部分发布，只发布对应 app_key。只有收口没有列明待发布组件或发布指令不完整时，才先补问范围。
+  - 确认只覆盖已展示且没有变化的目标、组件、候选提交和动作。仅对明确的唯一待确认计划解释简短答复。认证、数据库操作、外发与生产审批分别核对，不能从一般确认扩展授权。
+  - `release_confirmation_prompt` 涉及多个 app_key 时，用户复制其中一条或多条 `#发布` 指令可选择部分发布。目标或范围变化后重新规划。
   - 如果命中生产环境、数据库结构变更、权限/支付/隐私或不可逆 SQL，仍必须执行发布前检查、备份/回滚确认和项目要求的审批记录；若项目信息缺失，先补问唯一缺口。
 
 ## 执行步骤
 
-1. 读取 `.maw/codex-context.md`、`docs/ai-instructions/experience-index.md`、`.maw/releases.yaml`、`.maw/environments.yaml`、`.maw/policies.yaml`、`.maw/secrets.yaml`、`release/rules.yaml`、对应 `code/<app_key>/.maw.component.yaml`、相关模块档案和本指令。
+1. 按 `AI_START_HERE.md` 的读取顺序核对 `.maw/releases.yaml`、`.maw/environments.yaml`、`.maw/components.yaml`、部署目标和模块事实。按需读取项目已有的组件描述、发布规则和策略。历史经验索引仅供参考，不读取真实秘密。
 2. 解析发布配置：
    - 读取 `releases.defaults.default_environment`、`releases.defaults.environment_options`、`releases.components.<app_key>.default_environment`、`releases.components.<app_key>.environment_options`、`releases.components.<app_key>.release_commands`。
    - 读取 `releases.defaults.release_command_aliases`，把 `发布测试` 映射到 `test/local_debug`，把 `发布上线` 映射到 `staging/remote_staging_server`，把 `发布生产`/`发布生成` 映射到 `production/remote_production_server`；`发布测试` 和 `发布上线` 都属于测试，前者是本地调试版本，后者是线上服务器上的编译包部署测试，不是生产发布。
-   - 如果用户没有指定组件，读取 `.maw/environments.yaml` 聚合结果中 `environments.<env>.remote_server.default_release_components`；该字段是逗号分隔 app_key 字符串，也可兼容目标项目已有的数组写法。发布前必须校验每个 app_key 在 `.maw/components.yaml` 和 `.maw/releases.yaml` 中存在。
-   - 读取 `code/<app_key>/.maw.component.yaml` 的 `release.default_environment`、`release.environment_options` 和 `release.commands`。
-   - 如果 `.maw/environments.yaml` 聚合结果中存在 `environments.<env>.remote_server.deployment`，把它视作目标环境部署传输方式；`transport: ftp/ftps` 且 `strategy: full_overwrite/managed_sync` 时可使用 `ops/scripts/deploy-via-ftp.py`，但仍必须先完成组件发布名单、构建、脱敏、备份/回滚和确认门。
+   - 按已选目标范围校验每个组件及其发布配置。仅无部署目标登记且兼容机制适用的旧项目，才用 `environments.<env>.remote_server.default_release_components` 解析隐式目标。不得用旧字段补空或扩大已登记目标。
+   - 区分构建 profile、运行 profile 和实际部署角色。核对 `test` 到 `local` 等别名以及 `staging` 的环境声明和发布默认值。若有 `dev` 与 `pro` 差异，须有明确的分工依据与消费入口，无法解释时仅阻断受影响部署。生产边界由 `environment_role` 和目标共同决定。
+   - 项目有 `code/<app_key>/.maw.component.yaml` 时再核对 `release.default_environment`、`release.environment_options` 和 `release.commands`，其它来源按实际登记的发布配置核验。
+   - 按目标核验部署传输方式。FTP/FTPS 部署和代码导出工具由项目提供，缺失时仅阻断依赖它们的操作，不以缺省脚本替代审批、备份与恢复。
    - 组件配置优先于全局默认；组件没有配置时再使用全局默认；两者都没有时不得自行猜测环境。
-   - 每个启用的 code 组件都应有默认发布指令、按环境发布指令和中文环境口令指令，至少覆盖 test、staging 与 production；项目有 uat、demo、customer 等其它环境时按配置追加。
+   - 只对项目明确启用且有发布配置的环境提供对应命令，不为缺失环境虚构发布入口。
 3. 计算发布名单和版本状态：
-   - 读取 `releases.defaults.version_tracking`；模板默认使用 `git_commit` 作为版本标识，状态文件为 `artifacts/release-state/<env>/<app_key>.json`。
-   - 优先运行 `python3 ops/scripts/plan-release-components.py <发布口令或环境>`；若目标项目没有该脚本，按等价流程读取每个候选 app_key 的状态文件，比较 `version_id` 与候选 commit。
-   - 判断逻辑：状态文件缺失时纳入发布名单；状态 commit 等于候选 commit 时跳过；状态 commit 是候选 commit 的祖先时，只在 `code/<app_key>`、组件 `.maw.component.yaml`、发布覆盖层、`.maw/releases.yaml`、`.maw/environments.yaml` 或 `release/rules.yaml` 等发布相关路径有变化时纳入；状态 commit 比候选 commit 更新或双方分叉时阻塞并要求人工确认。
-   - 发布成功后必须更新对应状态文件，至少记录 `environment`、`app_key`、`version_id`、`version_id_type: git_commit`、`source_branch`、`released_at`、`release_record` 和验证结果；不得把服务器密码、token、私钥、生产连接串、客户隐私或未脱敏日志写入状态文件。
+   - 读取 `releases.defaults.version_tracking`。默认状态按 `artifacts/release-state/<env>/<deployment_target_key>/<app_key>.json` 隔离。旧 `artifacts/release-state/<env>/<app_key>.json` 仅只读兼容，核对目标、来源和范围后再判定可复用性，不跨目标沿用。
+   - 使用随包的 `ops/scripts/plan-release-components.py` 检查。旧项目若缺少该脚本，须有同等范围和成功回执校验，缺少校验时保留待处理状态。
+   - 对每个组件分别核对范围、来源、实际候选和上次成功版本。外部源使用自身提交。首次发布纳入，范围、配置、源码和制品均未变化才跳过。未知、分叉、回退或重复快照先查明原因，不能仅凭主仓提交判断。
+   - 成功记录绑定环境、部署目标、组件、`released_commit/source_commit`、来源分支、时间、验证和发布记录。不得记录真实凭证、客户隐私或未脱敏日志。
 4. 确认当前工作区和待发布提交：
    - 发布源默认是当前项目工作目录；固定 clone 或发布工作副本只用于复用依赖、缓存和部署目录，不替代用户当前工作区的发布意图。
    - `发布测试` 和 `发布上线` 都属于测试版本，允许未提交改动参与发布；发布计划和发布状态必须记录 `base commit`、dirty 文件列表、dirty snapshot 标识和验证结果，不能把测试快照伪装成完全可复现的 clean commit。
@@ -70,18 +71,18 @@
 5. 根据项目配置确定发布链路：
    - 构建、测试、打包命令以 `code/<app_key>/.maw.component.yaml` 和端工程自身脚本为准。
    - 发布目标以 `.maw/releases.yaml`、`.maw/environments.yaml`、组件配置和项目发布脚本为准。
-   - 发布覆盖层按 `release/rules.yaml` 先叠加 `release/<component>/default`，再叠加 `release/<component>/<app_key>`。
+   - 仅当项目启用发布覆盖层时，按项目提供的 `release/rules.yaml` 先叠加 `release/<component>/default`，再叠加 `release/<component>/<app_key>`。已启用却缺少规则时，暂停受影响的组件发布。
 6. 检查是否包含 SQL 或迁移：
    - 若存在 `migrations`、`sql`、`database`、`schema`、`db` 相关变更，纳入发布计划。
    - 执行 SQL/迁移前确认目标环境、备份或回滚方案；项目有 dry-run、备份、事务或迁移工具时优先使用。
    - 不得把未确认环境的 SQL 执行到生产或错误数据库。
 7. 执行发布前验证：
    - 运行测试、构建、lint、脱敏检查或项目发布前检查。
-   - 检查发布覆盖层 forbidden 规则和敏感信息。
-   - 如果本次还要向客户或外部渠道交付 `code/`，先运行 `ops/scripts/check-code-deliverable.sh`；需要生成 code-only 包时先运行 `ops/scripts/export-code-only.sh --dry-run`。
+   - 所有发布均须检查敏感信息。启用发布覆盖层时还须核对其 `forbidden` 规则。
+   - 对外交付代码需另核授权。可选项目脚本 `ops/scripts/check-code-deliverable.sh`、`ops/scripts/export-code-only.sh --dry-run` 仅在项目提供且适用时使用。缺少必要交付检查时暂缓该项交付。
 8. 执行发布：
    - 按项目约定顺序执行 SQL/迁移、构建、打包、发布覆盖、部署和服务重启/刷新。
-   - 若目标环境配置 `deployment.transport: ftp` 或 `ftps`，先运行 `python3 ops/scripts/deploy-via-ftp.py --environment <env> --app-key <app_key> --format json` 查看计划；只有计划、保留路径、远端目录和回滚方式确认后，才追加 `--execute` 执行覆盖上传。
+   - 若目标使用 FTP/FTPS，由项目提供部署工具（如 `ops/scripts/deploy-via-ftp.py`）。先核对其计划、远端目录、保留路径、凭证引用与恢复方式。获得实际部署授权后才可执行对应 `--execute` 操作。
    - FTP 覆盖部署默认只覆盖同路径文件，不删除远端未管理文件；只有用户明确确认且配置 `delete_unmanaged: true` 或命令行 `--delete-unmanaged` 时，才允许删除未管理文件，并必须保留 `preserve_paths`。
    - 如果项目要求先发布应用再执行兼容 SQL，按项目发布说明执行；不确定时采用更保守顺序并说明。
 9. 发布后验证：
@@ -90,9 +91,9 @@
 10. 记录发布结果：
    - 按 `.maw/releases.yaml` 的 `record_dir` 或项目约定写入发布记录。
    - 记录发布时间、app_key、环境、commit、SQL/迁移、验证、回滚方式和异常。
-   - 同步更新 `artifacts/release-state/<env>/<app_key>.json` 或配置中的等价状态文件；如果使用脚本，可在真实发布成功后运行 `python3 ops/scripts/plan-release-components.py <口令> --record-success --record-path <发布记录路径>`。
+   - 真实发布并回读通过后，沿用规划参数和原候选 `--candidate-commit <完整提交>`、`--deployment-target <目标key>`，追加 `--record-success --successful-component <app_key> --record-path <发布记录路径>`。多组件逐个重复 `--successful-component`，分支组件同时传入 `--artifact-file APP_KEY=FILE` 核对已交付字节。跳过、未验及失败者保留旧基线。
 11. 沉淀派生项目本机发布经验：
-   - 派生自本种子仓库的项目，发布、回滚、健康检查或排障后，应把本机/本环境相关经验写入 `.local/ai/` 或 `.local/maintenance/` 下的被忽略文件，例如 `.local/ai/release-experience-<env>.md`。
+   - 仅在允许本机写入且命中 `owned_paths` 时，把可复用的设备或环境差异写入忽略的 `.local/ai/` 或 `.local/maintenance/`，例如 `.local/ai/release-experience-<env>.md`。只读任务只提供摘要。
    - 记录内容包括口令映射、默认组件范围、服务器差异、健康检查路径、常见失败症状、验证命令和下次避免重复踩坑的处理步骤。
    - 不得把真实密钥、token、密码、私钥、生产连接串、客户隐私或未脱敏日志写入可提交文件；如需长期共享，先脱敏后再抽象到 `docs/ai-instructions/`。
    - 最终说明的 `local_update` 必须写明是否已更新 `.local` 发布经验；如未更新，说明原因。
@@ -104,17 +105,17 @@
 
 - 发布前验证、构建或项目发布前检查已完成，或说明无法执行的原因。
 - 已写明实际使用的发布环境；未显式指定环境时，说明来自配置默认环境。
-- 使用 `发布测试`、`发布上线`、`发布生产` 或 `发布生成` 且未指定组件时，已写明候选组件范围来自 `environments.<env>.remote_server.default_release_components`，并说明版本状态筛选后的实际发布名单；其中 `发布测试` 的目标是本地环境中的调试版本和可访问调试地址，`发布上线` 是线上服务器上的编译包部署测试并需要给出线上可访问地址。
+- 使用 `发布测试`、`发布上线`、`发布生产` 或 `发布生成` 时，说明环境、所选目标及 `component_refs`、实际发布名单和跳过原因。测试给出可访问调试地址，上线给出线上测试地址。
 - 已基于发布版本状态计算实际发布名单：写明每个候选 app_key 的状态文件、已发布 commit、候选 commit、纳入/跳过/阻塞原因；状态缺失时说明按首次发布纳入。
 - `发布生产` 已完成本地最新代码和干净工作区检查：fetch 发布来源分支，并确认候选 commit 等于 `origin/<remote_server.branch>` 或项目配置的发布来源 ref，且工作区没有未提交改动；`发布测试` 和 `发布上线` 可说明该检查不强制。
-- 如果 `发布测试` 或 `发布上线` 使用了未提交改动，发布记录和 `artifacts/release-state/<env>/<app_key>.json` 或等价状态必须写明 `dirty_worktree: true`、dirty 文件列表和 dirty snapshot 标识。
+- 如果 `发布测试` 或 `发布上线` 使用了未提交改动，发布记录和 `artifacts/release-state/<env>/<deployment_target_key>/<app_key>.json` 或等价状态必须写明 `dirty_worktree: true`、dirty 文件列表和 dirty snapshot 标识。
 - `发布生产` 已写明人工审计、审批、备份、回滚、停机影响评估和生产健康检查结果；未完成时阻塞生产发布。
 - SQL/迁移状态已验证；若无 SQL/迁移，明确写“无 SQL/迁移”。
 - 目标环境健康检查或冒烟验证已完成。
 - 发布记录已写入或说明目标项目没有发布记录目录。
 - 使用 FTP/FTPS 部署时，发布记录和最终说明只写脱敏目标、上传数量、删除数量、健康检查和回滚信息，不写 FTP 密码或未脱敏 URL。
-- `artifacts/release-state/<env>/<app_key>.json` 或等价状态文件已更新为本次成功发布的 git commit；如果目标项目没有采用版本状态文件，必须说明等价记录位置。
-- 派生项目本机发布经验已写入 `.local/`，或已说明本次没有新增可沉淀的本机发布经验。
+- 每个已验证成功组件的目标状态已回读，并与实际提交和制品一致。未采用状态文件的旧项目说明等价记录位置。
+- 在授权范围内报告本机发布经验的更新结果或未写入原因。
 - 最终说明中对应组件写明“本轮修改了 <app_key> 的 <内容>，需要发布 <app_key> 才会生效，当前已发布”，并列出发布命令、SQL/迁移执行结果和验证结果；如果本轮只发布了多个待发布组件中的一部分，未选中的组件仍写“当前未发布/未验证”，并保留对应可复制 `#发布` 指令。
 
 ## 禁区
@@ -124,7 +125,7 @@
 - 不得在未确认用户发布意图时，把“需要发布”的提示自动升级为真实发布；用户确认后才执行。
 - 不得跳过 SQL/迁移风险检查、备份/回滚说明和脱敏检查。
 - 不得把 `.local` 本机配置、真实密钥、未脱敏日志或裸 `.env` 打进发布包。
-- 不得把派生项目发布踩坑经验只留在对话里；涉及本机或环境差异时应沉淀到 `.local/`，但不得提交真实内容。
+- 不得为沉淀发布经验越权写入 `.local/` 或提交真实内容。
 - 不得跳过 code-only 交付检查，把依赖目录、构建产物、AI 过程文件或组件外本机资料交付给客户。
 - 不得把“已构建”误写成“已发布”；只有目标环境验证通过后才写“当前已发布”。
 - 不得在 `发布生产` 时跳过本地最新代码和干净工作区检查；本地候选 commit 不等于发布来源远端分支、工作区有未提交改动、提交未推送或远端 ref 无法确认时必须阻塞。

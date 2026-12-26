@@ -216,7 +216,14 @@
                     "browser",
                     "database",
                     "resources",
-                    "knowledge_reuse"
+                    "knowledge_reuse",
+                    "ownership_change",
+                    "collaboration",
+                    "role_journey",
+                    "recovery",
+                    "user_visible_change",
+                    "customer_candidate",
+                    "experience_created"
                   ]
                 }
               },
@@ -234,10 +241,31 @@
                     "browser",
                     "database",
                     "resources",
-                    "knowledge_reuse"
+                    "knowledge_reuse",
+                    "ownership_change",
+                    "collaboration",
+                    "role_journey",
+                    "recovery",
+                    "user_visible_change",
+                    "customer_candidate",
+                    "experience_created"
                   ]
                 }
               }
+            }
+          },
+          "always_for_kinds": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "read_only",
+                "modify",
+                "test",
+                "deploy",
+                "deliver"
+              ]
             }
           }
         }

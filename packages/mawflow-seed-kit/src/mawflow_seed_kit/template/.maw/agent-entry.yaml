@@ -92,7 +92,10 @@ execution_contract:
     suite_policy: docs/ai-coding/governance-suite.md
     declaration: .maw/project-governance.yaml
     baseline_task: project_governance_baseline
-    human_direct_maintenance: [create, edit, retire]
+    human_direct_maintenance:
+    - create
+    - edit
+    - retire
   update_notes:
     policy: docs/ai-coding/update-notes.md
     source: .maw/changes/*.yaml
@@ -165,6 +168,17 @@ execution_contract:
     js_reset_is_mcp_reload: false
     runtime_verified_by: fresh_discovery_open_read_click_reload_screenshot
     machine_values: local_only
+    browser_selection: user_specified_else_current_host_verified
+    codex_default_browser: capability_selected
+    selection_guard: current_host_surface_smoke_required
+    control_preference: tab_level_first
+    tab_level_recovery: documented_official_sdk_when_supported
+    native_control: fallback_after_tab_level_unavailable_or_explicit_need
+    builtin_browser: optional_after_current_host_smoke
+    native_input_concurrency: serialized_owned_window_actions
+    test_plan: docs/ai-coding/browser-test-plan.md
+    parallel_accounts: verified_isolated_contexts_else_serial
+    upgrade_acceptance: two_fresh_rounds_and_retained_proxy_regression
 task_routes:
   configuration_repair:
   - docs/ai-instructions/instructions/configuration-repair.md
@@ -186,6 +200,8 @@ task_routes:
   - .maw/standards.yaml
   browser_automation:
   - docs/ai-coding/browser-connection.md
+  browser_testing:
+  - docs/ai-coding/browser-test-plan.md
 tool_adapters:
   codex:
     file: AGENTS.md
@@ -212,7 +228,11 @@ tool_adapters:
     loader: repository_links
     status: supported
   workbuddy:
-    file: AGENTS.md
+    file: WORKBUDDY.md
+    loader: instructions
+    status: supported
+  workbuddy_cli:
+    file: WORKBUDDY.md
     loader: instructions
     status: supported
 tool_preferences:

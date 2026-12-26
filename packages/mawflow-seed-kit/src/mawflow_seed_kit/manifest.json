@@ -1,9 +1,9 @@
 {
   "schema": "mawflow.seed_kit.manifest.v2",
   "name": "mawflow-seed-kit",
-  "version": "2.19.0",
+  "version": "2.19.1",
   "contract_version": 2,
-  "contract_fingerprint": "sha256:7fc7dd3724cde4a2058366a45be646b500d60bb3a02f47f8f4cd4c359e610e6b",
+  "contract_fingerprint": "sha256:58025a3b801f8759c5c122af47d17fcdb96eecad0206dc00a990f4f3b158b6e4",
   "template_root": "template",
   "profiles": [
     "blank",
@@ -39,6 +39,7 @@
     "docs/handbooks/manifest.yaml",
     "CLAUDE.md",
     "GEMINI.md",
+    "WORKBUDDY.md",
     ".maw/agent-rules.yaml",
     ".maw/agent-context.md",
     "CHATGPT.md",

@@ -9,14 +9,14 @@ from pathlib import Path
 from mawflow_seed_kit import testing
 
 
-def verify_project(root: str, *, execute: bool = False, confirmation: str = "", component: list[str] | None = None, suite: str = "all", task_key: str = "", task_version: str = "") -> dict:
+def verify_project(root: str, *, execute: bool = False, confirmation: str = "", component: list[str] | None = None, suite: str = "all", task_key: str = "", task_version: str = "", run_ref: str = "") -> dict:
     project = Path(root).expanduser().resolve(strict=True)
     contract = project / ".maw/testing.yaml"
     if not contract.is_file() or contract.is_symlink() or not contract.resolve().is_relative_to(project):
         raise ValueError("registered_testing_contract_required: create .maw/testing.yaml")
     args = argparse.Namespace(root=str(project), component=component or [], suite=suite,
         execute=False, execution_mode="plan", log_dir=".local/verification", timeout=900,
-        task_key=task_key, task_version=task_version)
+        task_key=task_key, task_version=task_version, run_ref=run_ref)
     plan = testing.build_payload(args)
     commands = plan["project_tests"]["commands"]
     if plan["test_plan"]["blocked_by"]:
@@ -34,7 +34,9 @@ def verify_project(root: str, *, execute: bool = False, confirmation: str = "", 
                 if file.is_symlink():
                     raise ValueError("verification_config_symlink_refused")
                 sources[file.relative_to(project).as_posix()] = hashlib.sha256(file.read_bytes()).hexdigest()
-    digest = hashlib.sha256(json.dumps({"plan": plan["test_plan"], "commands": commands, "sources": sources}, sort_keys=True).encode()).hexdigest()
+    confirmation_input = {"plan": plan["test_plan"], "commands": commands, "sources": sources,
+                          "task_key": task_key, "task_version": task_version, "run_ref": run_ref}
+    digest = hashlib.sha256(json.dumps(confirmation_input, sort_keys=True).encode()).hexdigest()
     required = "VERIFY:" + digest[:16]
     if not execute:
         return {**plan, "status": "planned", "confirmation_required": required, "command_fingerprint": digest}
@@ -45,5 +47,6 @@ def verify_project(root: str, *, execute: bool = False, confirmation: str = "", 
         raise ValueError("verification_evidence_path_outside_project")
     args.execute = True
     args.execution_mode = "execute"
+    args.command_fingerprint = digest
     result = testing.build_payload(args)
     return {**result, "command_fingerprint": digest}

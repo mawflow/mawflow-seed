@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 
@@ -119,7 +120,8 @@ def test_current_template_commit_exposes_seed_contract_drift(tmp_path: Path) -> 
     assert plan["behind_count"] == 0
     assert plan["status"] == "seed_contract_behind"
     assert plan["seed_contract"]["status"] == "behind"
-    assert "受控 Seed Contract 迁移" in plan["current_session_prompt"]
+    assert plan["current_session_prompt"] == ""
+    assert "preview_contract_migration" in plan["review_steps"]
 
     _write_yaml(
         project / ".maw/seed.lock",
@@ -292,18 +294,20 @@ def test_commit_and_contract_upgrade_continue_until_both_align(
 
     plan = MODULE.compute_plan(args)
     assert plan["status"] == "behind"
-    prompt = plan["current_session_prompt"]
-    assert "受控 Seed Contract 迁移" in prompt
-    assert ".maw/seed.lock" in prompt and "preview" in prompt
-    assert target in prompt and "sha256:target" in prompt
-    assert "本机 Seed Kit" in prompt
+    assert plan["current_session_prompt"] == ""
+    assert plan["operation_mode"] == "read_only" and plan["authorization_granted"] is False
+    assert plan["review_steps"] == ["review_template_delta", "preview_contract_migration", "recheck_baselines"]
+    assert plan["target_commit"] == target
+    assert plan["seed_contract"]["source"]["contract_fingerprint"] == "sha256:target"
+    assert plan["seed_contract"]["project"]["source_ref"] == ".maw/seed.lock"
+    assert plan["runtime_kit_version"]
 
     # Advancing only the commit baseline must keep the migration pending.
     args.applied_version = target
     pending = MODULE.compute_plan(args)
     assert pending["status"] == "seed_contract_behind"
     assert pending["template_status"] == "up_to_date"
-    assert "受控 Seed Contract 迁移" in pending["current_session_prompt"]
+    assert pending["review_steps"] == ["preview_contract_migration", "recheck_baselines"]
 
     _write_yaml(lock_path, _seed_lock("2.8.2", "sha256:target"))
     complete = MODULE.compute_plan(args)
@@ -327,8 +331,8 @@ def test_template_only_upgrade_does_not_request_contract_rewrite(
     _write_yaml(project / ".maw/seed.lock", _seed_lock(project_version, fingerprint))
     plan = MODULE.compute_plan(args)
     assert plan["status"] == "behind"
-    assert "受控 Seed Contract 迁移" not in plan["current_session_prompt"]
-    assert "最终复检" in plan["current_session_prompt"]
+    assert plan["current_session_prompt"] == ""
+    assert plan["review_steps"] == ["review_template_delta", "recheck_baselines"]
 
 
 def test_missing_baseline_still_requires_contract_migration(drift_project):
@@ -340,8 +344,9 @@ def test_missing_baseline_still_requires_contract_migration(drift_project):
     _write_yaml(project / ".maw/seed.lock", _seed_lock("2.0.0", "sha256:old"))
     plan = MODULE.compute_plan(args)
     assert plan["status"] == "baseline_missing"
-    assert "受控 Seed Contract 迁移" in plan["current_session_prompt"]
-    assert "不追溯猜测历史差异" in plan["current_session_prompt"]
+    assert plan["current_session_prompt"] == ""
+    assert "preview_contract_migration" in plan["review_steps"]
+    assert plan["review_steps"][0] == "review_missing_baseline"
 
 
 @pytest.mark.parametrize("relation", ["ahead", "diverged"])
@@ -367,3 +372,67 @@ def test_unavailable_contract_does_not_override_unsafe_commit_relationship(
     assert plan["status"] == relation
     assert plan["seed_contract"]["status"] == "unavailable"
     assert plan["current_session_prompt"] == ""
+
+
+def test_default_head_off_registered_branch_is_not_an_upgrade_target(drift_project, capsys):
+    source, project, args, commit = drift_project
+    old = _git(source, "rev-parse", "HEAD")
+    _git(source, "branch", "release/old")
+    baseline = commit()
+    candidate = commit()
+    _git(source, "checkout", "release/old")
+    _write_yaml(project / ".maw/code-sources.yaml", {"code_sources": {
+        "seed": {"repository_url": "https://example.invalid/seed.git", "default_branch": "main"}}})
+    path = project / ".maw/template-source.yaml"
+    config = yaml.safe_load(path.read_text())
+    config["template_source"].update(version="HEAD", applied_version=baseline,
+        component_source_adoption={"capability": "sample_v1", "source_commit": candidate,
+                                   "kit_version": "2.8.2", "private_note": "do-not-export"})
+    _write_yaml(path, config)
+    _write_yaml(project / ".maw/seed-distribution.yaml",
+                {"candidate": {"source_commit": candidate, "seed_version": "2.8.2"}})
+    plan = MODULE.compute_plan(args)
+    assert plan["status"] == "seed_target_mismatch"
+    assert plan["template_status"] == "ahead" and plan["ahead_count"] == 1
+    assert plan["source_binding"]["branch"] == "release/old"
+    assert plan["source_binding"]["registered_branch"] == "main"
+    assert plan["source_binding"]["head"] == old
+    assert plan["registered_candidate"]["source_commit"] == candidate
+    assert plan["capability_adoptions"][0]["capability"] == "sample_v1"
+    assert "do-not-export" not in json.dumps(plan)
+    assert plan["applied_version"] == baseline and plan["runtime_kit_version"]
+    assert plan["review_steps"] == [] and plan["current_session_prompt"] == ""
+    assert MODULE.main(["--root", str(project)]) == 1
+    report = capsys.readouterr().out
+    assert all(field in report for field in (old, candidate, baseline, "sample_v1", "runtime_kit_version"))
+    assert str(source) not in report
+    args.target_version = candidate
+    explicit = MODULE.compute_plan(args)
+    assert explicit["status"] == "behind" and explicit["behind_count"] == 1
+    assert explicit["source_binding"]["matches_target"] is False
+    assert explicit["target_commit"] == candidate
+    assert explicit["authorization_granted"] is False
+    assert _git(source, "rev-parse", "HEAD") == old
+    assert yaml.safe_load(path.read_text()) == config
+
+
+@pytest.mark.parametrize("stale", [True, False])
+def test_implicit_head_checks_candidate_ancestry(drift_project, stale):
+    source, project, args, commit = drift_project
+    path = project / ".maw/template-source.yaml"
+    config = yaml.safe_load(path.read_text())
+    config["template_source"]["version"] = "HEAD"
+    _write_yaml(path, config)
+    _write_yaml(project / ".maw/seed-distribution.yaml",
+                {"candidate": {"source_commit": "e" * 40 if stale else _git(source, "rev-parse", "HEAD")}})
+    if not stale:
+        commit()
+    plan = MODULE.compute_plan(args)
+    if stale:
+        assert plan["status"] == "seed_target_mismatch"
+        assert plan["template_status"] == "up_to_date" and plan["seed_contract"]["status"] == "current"
+        assert not plan["review_steps"]
+    else:
+        assert plan["status"] == "behind"
+        assert plan["source_binding"]["matches_target"] is True
+    assert plan["current_session_prompt"] == "" and not plan["authorization_granted"]

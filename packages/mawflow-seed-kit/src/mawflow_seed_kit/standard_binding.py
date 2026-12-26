@@ -5,7 +5,7 @@ import copy
 import json
 from typing import Any
 
-from .standard_evidence import nonempty
+from .standard_evidence import nonempty, resolve_run
 
 SCHEMA = "mawflow.standards_binding.v1"
 
@@ -34,6 +34,7 @@ def plan_binding(root, task: dict, selection: dict, safe_path, digest) -> dict:
     }
     # A plan is not an adoption decision, a write authorization, or a completed run.
     return {"status": "planned", "task": planned, "excluded_rules": selection["excluded_rules"],
+            "delivery_depth": selection["delivery_depth"],
             "changed_paths": [], "authorization_granted": False,
             "summary": "已生成规范引用预览；待判断条件与回执仍由当前任务补充，不写项目。"}
 
@@ -99,9 +100,9 @@ def validate_binding(root, task: dict, select, safe_path, digest, valid_evidence
 
 def task_projection(task: dict, report: dict) -> dict:
     """Reference-only view; no copied mutable outcomes or independent IDs."""
-    lifecycle = task.get("lifecycle") or {}
+    run_ref, status = resolve_run(task)
     return {"schema": "mawflow.standard_task_projection.v1", "task_ref": task.get("task_ref"),
-            "run_ref": lifecycle.get("run_ref") if isinstance(lifecycle, dict) else None,
+            "run_ref": run_ref, "run_ref_status": status,
             "validation": report["status"], "rules": report.get("rule_refs", []),
             "evidence_refs": report.get("valid_evidence_keys", []),
             "related_refs": task.get("related_refs", []), "writes_task_state": False}

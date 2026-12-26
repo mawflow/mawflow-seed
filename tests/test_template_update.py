@@ -232,3 +232,45 @@ def test_lifecycle_assets_upgrade_without_overwriting_project_data(fixture, cust
         assert (root / ref).read_text() == "New lifecycle policy"
     assert (root / "README.md").read_text() == "Project-owned README"
     assert (root / "code/custom.txt").read_text() == "Business-owned code"
+
+
+@pytest.mark.parametrize("name", ["01-initiation", "02-design", "03-development", "04-testing",
+                                  "05-deployment", "06-delivery", "general", "project-adoption",
+                                  "knowledge-resources", "examples/modify-preview"])
+def test_upgrade_includes_stage_authorities_and_keeps_team_conflicts(fixture, name):
+    root, sources = fixture
+    ref = f"docs/standards/{name}.md" if not name.startswith("examples/") else f"docs/standards/{name}.yaml"
+    for base in [root, *sources.values()]:
+        (base / ref).parent.mkdir(parents=True, exist_ok=True)
+        (base / ref).write_text("baseline")
+    (sources["target_template"] / ref).write_text("updated")
+    plan = updater.plan_update(root, **sources)
+    assert ref in {item["path"] for item in plan["writes"]}
+    (root / ref).write_text("Team changes")
+    assert ref in updater.plan_update(root, **sources)["conflicts"]
+
+
+@pytest.mark.parametrize("private", [".workbuddy", ".codebuddy", ".codex"])
+def test_template_rejects_client_state(tmp_path, private):
+    from mawflow_seed_kit.commands.project_init import ProjectInitError, scan_template_safety
+    (tmp_path / private).mkdir()
+    with pytest.raises(ProjectInitError, match="forbidden_local_path"):
+        scan_template_safety(tmp_path)
+
+
+def test_bundled_agent_entry_is_already_materialized(tmp_path):
+    source = Path(updater.__file__).resolve().parents[1] / "template/.maw/agent-entry.yaml"
+    root = tmp_path / "project"
+    materialize_project(root, project_key="sample", name="Sample")
+    assert source.read_bytes() == (root / ".maw/agent-entry.yaml").read_bytes()
+
+
+@pytest.mark.parametrize("release", ["2.18.0", "2.19.0"])
+def test_custom_agent_entry_never_treated_as_release_default(fixture, release):
+    project, sources = fixture
+    _stale_metadata(project, release)
+    for base in sources.values():
+        (base / ".maw").mkdir()
+        (base / ".maw/agent-entry.yaml").write_text("version: " + base.name)
+    (project / ".maw/agent-entry.yaml").write_text("# Team policy\n")
+    assert ".maw/agent-entry.yaml" in updater.plan_update(project, **sources)["conflicts"]

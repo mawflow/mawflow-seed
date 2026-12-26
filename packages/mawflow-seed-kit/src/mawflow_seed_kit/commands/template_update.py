@@ -22,10 +22,18 @@ from mawflow_seed_kit.catalog import SEED_VERSION, contract_fingerprint
 from .project_init import scan_template_safety
 from .template_sources import TemplateSourceConfig, materialize_template_source, template_tree_sha256
 
-ENTRIES = {"AI_START_HERE.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "CHATGPT.md", "CHATGPT_TO_AI.md", "MAWFLOW_CLI.md", "PROJECT_COMMANDS.md"}
+ENTRIES = {"AI_START_HERE.md", "AGENTS.md", "WORKBUDDY.md", "CLAUDE.md", "GEMINI.md", "CHATGPT.md", "CHATGPT_TO_AI.md", "MAWFLOW_CLI.md", "PROJECT_COMMANDS.md"}
 MANAGED = {".maw/agent-entry.yaml", ".maw/agent-rules.yaml", ".maw/agent-context.md", ".maw/project-doctor.yaml", ".maw/testing.yaml"}
 # Exact shared-protocol assets; project facts and business files stay protected.
 LIFECYCLE_FILES = {
+    "docs/ai-coding/document-source-capture.md", "docs/intake/event-template.json",
+    "docs/standards/01-initiation.md", "docs/standards/02-design.md", "docs/standards/03-development.md",
+    "docs/standards/04-testing.md", "docs/standards/05-deployment.md", "docs/standards/06-delivery.md",
+    "docs/standards/general.md", "docs/standards/knowledge-resources.md", "docs/standards/project-adoption.md",
+    "docs/standards/examples/adoption-matrix.yaml", "docs/standards/examples/modify-preview.yaml",
+    "docs/standards/examples/deploy-preview.yaml", "docs/standards/examples/deliver-preview.yaml",
+    "docs/standards/examples/test-preview.yaml", "docs/standards/examples/rejections/wrong-deploy-phase.yaml",
+    "docs/standards/examples/delivery-ownership.yaml", "docs/standards/examples/material-inventory.yaml",
     "ops/scripts/plan-release-components.py", "ops/lib/seed_git_identity.py",
     "docs/capabilities/component-branch-sources.md",
     "docs/template-migrations/20261209-component-branch-sources.md",
@@ -161,6 +169,13 @@ def plan_update(root: Path, *, base_template: Path | None = None, target_templat
             # Test registration belongs to the project after its first creation.
             if name == ".maw/testing.yaml" and current is not None:
                 continue
+            # 2.18.0 and 2.19.0 materialization expanded browser defaults after copying
+            # the template. Recognize only the exact unmodified output of
+            # these releases. Journal the actual bytes for lossless recovery.
+            if (name == ".maw/agent-entry.yaml" and previous in {"2.18.0", "2.19.0"}
+                    and _digest(before) == "7167a0163a47bba3a402e6e6ead894510b82a75c6b1c84dbda5ce9c3a35073e7"
+                    and _digest(current) == "1f529cc43fecde607a5687ebd252fe87e1f1c81e747972bc2da4f89e0b1e1a96"):
+                before = current
             if current != before:
                 conflicts.append(name); continue
             writes.append({"path": name, "before": before, "after": after})

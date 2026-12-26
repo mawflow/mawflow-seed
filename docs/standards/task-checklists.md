@@ -24,6 +24,8 @@ read_contract:
 
 每次任务记录源码/制品版本、模块、read/write/blocked路径、目标环境、目标基线、授权依据和允许动作。例外必须显式引用已确认精确范围。授权字段只是声明，检查器不授予权限；读取范围不等于写入许可。
 
+Git 项目继续校验 40 位源码提交。非 Git 资料仅在约定独立版本来源扩展时评估兼容性，清单包含受管资料标识、内容摘要、资料版本、用途及授权范围，不上传原件。先用隔离样例独立验证消费与回退能力。未获批准或旧消费者不能识别时保持只读并提示缺口，不伪造提交，也不把内容摘要写入源码提交字段。
+
 六种状态轴（implementation、verification、external_integration、delivery、deployment、human_acceptance）分别使用pending/partial/passed/failed/not_applicable。passed必须有匹配该轴、版本、环境、scope_hash的原有回执引用与证据文件哈希；真人轴另需actor与confirmation_ref。只有待确认或文档声明不能推导passed；业务不适用才标not_applicable，缺证据用pending。
 
 verification同时列本任务选中suite、结果及证据。空suite不能是passed，失败/未运行的选中suite不能被总体passed掩盖。文件改变、环境或scope_hash不匹配、证据缺失返回blocked，旧回执保留但需重新核验。检查器只核验声明及摘要，不能证明用户说过某句话、命令实际执行、有权审批或目标部署成功。

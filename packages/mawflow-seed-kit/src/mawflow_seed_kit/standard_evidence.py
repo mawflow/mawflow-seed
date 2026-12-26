@@ -76,3 +76,88 @@ def evidence_issues(task: dict, item: dict) -> list[str]:
     elif "reuse" in item:
         issues.append("evidence_reuse_same_run")
     return issues
+
+
+def resolve_run(task: dict) -> tuple[str | None, str]:
+    """A legacy projection remains readable without inventing an attempt."""
+    refs = set()
+    for field in ("lifecycle", "evidence_policy"):
+        declaration = task.get(field)
+        if isinstance(declaration, dict) and nonempty(declaration.get("run_ref")):
+            refs.add(declaration["run_ref"])
+    if len(refs) > 1:
+        return None, "conflict"
+    if refs:
+        return refs.pop(), "declared"
+    return None, "unknown"
+
+
+def _receipt_matches(task: dict, evidence: dict, receipt: Any, key: str, command_ref: str) -> bool:
+    """Check the controller's Test Contract receipt against its bound evidence.
+
+    Untyped logs and producer summaries can still be reviewed separately. A
+    commit-only receipt cannot attest to a working tree or artifact digest.
+    """
+    if not isinstance(receipt, dict) or receipt.get("schema") != "maw.test_evidence.v1":
+        return False
+    scope = task["scope"]
+    if (receipt.get("task_key") != task["task_ref"] or not nonempty(receipt.get("attempt_id"))
+            or receipt.get("run_ref") != evidence["run_ref"]
+            or receipt.get("environment") != scope["environment"]
+            or receipt.get("source_revision") != scope["source_revision"]):
+        return False
+    candidate = receipt.get("candidate", {"kind": "commit", "value": receipt["source_revision"]})
+    if candidate != scope["candidate"]:
+        return False
+    overall = receipt.get("overall")
+    entries = receipt.get("suites")
+    if (not isinstance(overall, dict) or overall.get("automatic_status") != "passed"
+            or not isinstance(entries, list) or not all(isinstance(s, dict) for s in entries)):
+        return False
+    matches = [s for s in entries if s.get("key") == key]
+    if len(matches) != 1:
+        return False
+    row = matches[0]
+    if (row.get("command_ref") != command_ref or row.get("status") != "passed"
+            or type(row.get("exit_code")) is not int or row["exit_code"] != 0):
+        return False
+    # A build can have no test counters. A skipped-only or failing suite cannot pass.
+    counts = row.get("counts", {})
+    return (isinstance(counts, dict)
+            and all(type(v) is int and v >= 0 for v in counts.values())
+            and not counts.get("failed") and (not counts.get("skipped") or bool(counts.get("passed"))))
+
+
+def formal_verification(root, task, states, suites, receipts, safe_path, read_mapping) -> dict:
+    """Resolve existing registration and execution evidence without running tools."""
+    import yaml
+    from .testing import validate_contract
+
+    if not suites or states.get("verification") != "passed":
+        return {"status": "not_run" if not suites else "not_passed", "suites": []}
+    path = ".maw/testing.yaml"
+    try:
+        contract = read_mapping(root, path) if safe_path(root, path).is_file() else {}
+        if validate_contract(contract, contract_path=path):
+            return {"status": "invalid_registry", "suites": []}
+        registry = {item["key"]: item["command_ref"] for item in contract.get("suites", [])}
+    except (ValueError, TypeError, KeyError, OSError, yaml.YAMLError):
+        return {"status": "invalid_registry", "suites": []}
+    rows = []
+    for suite in suites:
+        if not isinstance(suite, dict) or not nonempty(suite.get("key")) or suite.get("status") != "passed":
+            return {"status": "not_passed", "suites": rows}
+        key, refs = suite["key"], suite.get("evidence_refs")
+        if key not in registry:
+            status = "unregistered"
+        elif "evidence_policy" not in task:
+            status = "unbound"
+        elif (isinstance(refs, list) and any(
+                isinstance(ref, str) and ref in receipts
+                and _receipt_matches(task, *receipts[ref], key, registry[key]) for ref in refs)):
+            status = "passed"
+        else:
+            status = "missing_receipt"
+        rows.append({"key": key, "status": status})
+    return {"status": next((r["status"] for r in rows if r["status"] != "passed"), "passed"),
+            "suites": rows}

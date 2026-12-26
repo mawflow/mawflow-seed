@@ -17,7 +17,12 @@ import yaml
 START = "<!-- mawflow:bootstrap:start -->"
 END = "<!-- mawflow:bootstrap:end -->"
 MAX_BYTES = 256 * 1024
-FORBIDDEN_PARTS = {".git", ".local", ".ssh", "node_modules", "runtime", "workspaces", "artifacts", "prompts"}
+FORBIDDEN_PARTS = {".git", ".local", ".ssh", ".workbuddy", ".codebuddy", ".codex", ".aws", "notes",
+                   "archive", "node_modules", "runtime", "workspaces", "artifacts", "prompts", "payload"}
+BOUNDARY = ("默认只读。未读完必读来源、正文有冲突或授权不明时停止相关写入。"
+            "先核对本次授权、owned_paths、blocked_paths 和验证命令。"
+            "不自动读取 prompts、归档、本机私有目录或凭据。记忆、缓存、临时文件和来源记录同受写入限制。"
+            "本上下文不授予修改、外发、部署或接续权限。")
 
 
 def agent_contract() -> dict[str, Any]:
@@ -30,6 +35,9 @@ def resolve_agent_adapter(agent_name: str = "") -> dict[str, str]:
     aliases = {"claude code": "claude", "claude-code": "claude", "gemini cli": "gemini", "gemini-cli": "gemini", "cursor agent": "cursor", "cursor-agent": "cursor", "generic": "generic_ai", "generic-ai": "generic_ai"}
     aliases.update({"chatgpt": "chatgpt_web", "chatgpt web": "chatgpt_web", "chatgpt-web": "chatgpt_web", "github-web": "chatgpt_web"})
     aliases.update({"work buddy": "workbuddy", "work-buddy": "workbuddy", "workbuddy desktop": "workbuddy"})
+    aliases.update(dict.fromkeys(("workbuddy cli", "workbuddy-cli", "workbuddy code cli", "workbuddy-code-cli",
+                                  "codebuddy code", "codebuddy-code", "codebuddy-cli", "codebuddy cli",
+                                  "codebuddy", "cbc"), "workbuddy_cli"))
     key = aliases.get(normalized, normalized)
     if key not in agent_contract()["adapters"]:
         key = "generic_ai"
@@ -41,11 +49,14 @@ def _hash(text: str) -> str:
 
 
 def _safe_path(root: Path, ref: str) -> Path:
+    if not isinstance(ref, str) or not ref.strip():
+        raise ValueError("seed_agent_ref_forbidden")
     relative = PurePosixPath(ref)
-    if (not ref or relative.is_absolute() or ".." in relative.parts or "\\" in ref
-            or ":" in ref or any(part in FORBIDDEN_PARTS for part in relative.parts)
-            or "docs/archive" in ref or "payload" in relative.parts
-            or any("secret" in part.lower() or ".local." in part for part in relative.parts)):
+    parts = [part.lower() for part in relative.parts]
+    if (not parts or relative.is_absolute() or ".." in parts or "\\" in ref or ":" in ref
+            or any(part in FORBIDDEN_PARTS or "secret" in part or ".local." in part
+                   or part.startswith(".env") or part.endswith((".key", ".pem", ".p12", ".pfx"))
+                   for part in parts)):
         raise ValueError("seed_agent_ref_forbidden")
     path = root
     for part in relative.parts:
@@ -91,24 +102,93 @@ def upgrade_agent_entry(existing: dict[str, Any]) -> dict[str, Any]:
             adapter["status"] = "supported"
         if key == "cursor" and adapter.get("file") == ".cursor/rules/mawflow.md":
             adapter["file"] = "AGENTS.md"
+        if key in ("workbuddy", "workbuddy_cli") and adapter.get("file") == "AGENTS.md":
+            adapter["file"] = definition["file"]
         for field, value in definition.items():
             adapter.setdefault(field, value)
     return result
 
 
+def _rules_by_id(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    indexed = {}
+    if not isinstance(doc.get("rules", []), list):
+        raise ValueError("seed_agent_rules_invalid")
+    for rule in doc.get("rules", []):
+        key = rule.get("id") if isinstance(rule, dict) else None
+        if not isinstance(key, str) or not key.strip() or key != key.strip():
+            raise ValueError("seed_agent_rule_id_invalid")
+        if key in indexed:
+            raise ValueError("seed_agent_rule_duplicate:" + key)
+        indexed[key] = rule
+    return indexed
+
+
+def _rule_hash(rule: dict[str, Any]) -> str:
+    return _hash(json.dumps(rule, ensure_ascii=False, sort_keys=True))
+
+
 def upgrade_agent_rules(existing: dict[str, Any]) -> dict[str, Any]:
     result = dict(existing)
     result["schema_version"] = max(1, int(existing.get("schema_version") or 0))
-    rules = list(existing.get("rules") or [])
-    ids = {item.get("id") for item in rules if isinstance(item, dict)}
-    rules.extend(item for item in agent_contract()["rules"] if item["id"] not in ids)
-    result["rules"] = rules
+    indexed = _rules_by_id(existing)
+    contract = agent_contract()
+    for key, rule in _rules_by_id(contract).items():
+        known = contract.get("legacy_rule_hashes", {}).get(key, [])
+        if key not in indexed or _rule_hash(indexed[key]) in known:
+            indexed[key] = rule
+    result["rules"] = list(indexed.values())
     return result
+
+
+def workbuddy_preview(root: Path | str, *, native: bool = False, commands: bool = False) -> dict[str, Any]:
+    """Propose optional project files only. Do not open private files or follow links."""
+    project = Path(root).resolve(strict=True)
+    found, unsafe, proposals = [], [], {}
+    def occupied(ref: str) -> bool:
+        path = project
+        for part in PurePosixPath(ref).parts:
+            path = path / part
+            if path.is_symlink() or (path.exists() and path != project / ref and not path.is_dir()):
+                unsafe.append(ref)
+                return True
+        if path.exists():
+            found.append(ref)
+            return True
+        return False
+    for ref in ("CODEBUDDY.md", ".codebuddy/CODEBUDDY.md", ".codebuddy/rules"):
+        occupied(ref)
+    if native and not (found or unsafe):
+        proposals["CODEBUDDY.md"] = "先读取 [WORKBUDDY.md](WORKBUDDY.md)，按项目授权和共享入口执行。\n"
+    for name, action in {"start": "按项目入口核对范围与资源", "audit": "只读审计，不写入记忆或文件",
+                         "review": "独立复核实际差异与验证证据", "handoff": "按 CHATGPT_TO_AI.md 输出脱敏交接摘要"}.items():
+        ref = f".codebuddy/commands/maw-{name}.md"
+        if not occupied(ref) and commands:
+            proposals[ref] = f"读取 WORKBUDDY.md，{action}。不扩大授权，不自动安装、提交、部署或记录记忆。\n"
+    return {"status": "review_required" if found or unsafe else "shared_entry",
+            "existing": found, "unsafe": unsafe, "proposals": proposals,
+            "auto_discovery": "unverified", "entry": "WORKBUDDY.md"}
 
 
 def bootstrap_block(adapter: str) -> str:
     contract = agent_contract()
     definition = contract["adapters"][adapter]
+    if adapter in ("workbuddy", "workbuddy_cli"):
+        return "\n".join([
+            START, "# WorkBuddy 项目入口", "",
+            "先读取 [AI_START_HERE.md](AI_START_HERE.md)、[入口表](.maw/agent-entry.yaml) 和 [共享规则](.maw/agent-rules.yaml)。",
+            "本文件仅补充客户端操作方式。按任务读取项目、组件、模块和阶段权威。入口冲突或必读未完时保持只读，报告来源和待补项。",
+            "只读不创建文件、记忆或来源记录。修改前核对授权、允许和禁止路径、可用命令及数据外发范围。不自动读取私有目录、prompts 或归档。",
+            "", "## 桌面端 workbuddy",
+            "确认当前文件夹和任务。若未发现入口，显式要求读取项目根的 WORKBUDDY.md。区分文件对话与代码开发。"
+            "不替用户更改权限、模型或记忆设置。无法核验的后台行为标为未知。",
+            "", "## 命令行 workbuddy_cli",
+            "codebuddy 和 cbc 共用本入口。子目录执行先确认项目根。一次性任务关闭会话持久化，单独限制自动记忆、MCP 和工具。"
+            "只读禁用 Edit、Write 与 Bash。不得把 Seed 身份传给客户端的 --agent，不擅自切换模型或账号。",
+            "", "## 验收和交接",
+            "核对实际文件差异、退出状态和测试证据。按 [跨工具交接](CHATGPT_TO_AI.md) 交付公开摘要。"
+            "换工具新建轮次，重新核对输入、权限和未提交改动。禁止复制私人对话和凭据。生产者声明、独立复验、发布和真人验收分开记录。",
+            END, "",
+        ])
     load = "@AI_START_HERE.md" if definition["loader"] == "import" else "Read [AI_START_HERE.md](AI_START_HERE.md) before working in this project."
     web = []
     if definition["loader"] == "repository_links":
@@ -126,6 +206,7 @@ def bootstrap_block(adapter: str) -> str:
     return "\n".join([
         START,
         "# MAWflow Agent 入口",
+        *(["WorkBuddy 桌面端和 CLI 请先读取 [WORKBUDDY.md](WORKBUDDY.md)，再按下列共享入口执行。"] if definition["file"] == "AGENTS.md" else []),
         load,
         "共享规则与项目事实以 `.maw/agent-entry.yaml`、`.maw/agent-rules.yaml` 为准。",
         "只读取本任务所需的模块和文档；先确认允许路径、禁止路径及验证命令。",
@@ -243,14 +324,23 @@ def inspect_agent_readiness(root: Path | str) -> dict[str, Any]:
                     report("seed_agent_nested_schema_invalid", ".maw/agent-entry.yaml", f"{name} schema 不匹配")
                 if value.get("policy"):
                     read(value["policy"])
+    drift = []
     try:
         rules_doc = yaml.safe_load(read(".maw/agent-rules.yaml")) or {}
-        rules = rules_doc.get("rules") or []
-        present = {item.get("id"): item for item in rules if isinstance(item, dict)}
-        for rule in agent_contract()["rules"]:
+        present = _rules_by_id(rules_doc)
+        contract = agent_contract()
+        for rule in contract["rules"]:
             found = present.get(rule["id"], {})
             if not str(found.get("summary") or "").strip():
                 report("seed_agent_rule_missing", ".maw/agent-rules.yaml", f"缺少通用规则 {rule['id']}")
+            elif found != rule:
+                previous = contract.get("legacy_rule_hashes", {}).get(rule["id"], [])
+                drift.append({"id": rule["id"], "current": _rule_hash(found), "expected": _rule_hash(rule),
+                              "known_previous": previous, "protocol_version": contract["protocol_version"],
+                              "resolution": "upgrade_available" if _rule_hash(found) in previous else "manual_review"})
+                report("seed_agent_rule_drift", ".maw/agent-rules.yaml", f"请复核项目与受管规则差异 {rule['id']}")
+    except ValueError as exc:
+        report(str(exc).split(":")[0], ".maw/agent-rules.yaml", str(exc))
     except (AttributeError, TypeError, yaml.YAMLError):
         report("seed_agent_rules_invalid", ".maw/agent-rules.yaml", "通用规则格式无效")
     adapters: dict[str, Any] = {}
@@ -273,6 +363,8 @@ def inspect_agent_readiness(root: Path | str) -> dict[str, Any]:
         "protocol_version": entry.get("agent_protocol_version"),
         "evidence_level": "static_contract",
         "runtime_verified": False,
+        "rule_drift": drift,
+        "workbuddy": workbuddy_preview(project_root),
         "adapters": adapters,
         "issues": findings,
         "sources": sources,
@@ -294,23 +386,30 @@ def export_agent_context(root: Path | str, *, module_key: str = "", task_kind: s
     selected = [item for item in modules if isinstance(item, dict) and item.get("key") == module_key] if module_key else []
     if module_key and not selected:
         raise ValueError("seed_agent_module_not_found")
+    adapter = resolve_agent_adapter(agent_name)
     refs = [".maw/agent-context.md", ".maw/agent-rules.yaml"]
+    if adapter["agent"] in ("workbuddy", "workbuddy_cli"):
+        refs.insert(0, adapter["entry_file"])
     routes = entry.get("task_routes") or {}
     refs.extend(routes.get(task_kind, []) if isinstance(routes, dict) else [])
-    required_refs = list(dict.fromkeys(refs))
+    # Reserve the first slices for entry and task authorities. A selected
+    # module is still required, even when the budget runs out before it.
+    authorities = set(refs)
     deferred_refs = []
     for module in selected:
         if module.get("doc"):
+            _safe_path(project_root, module["doc"])
             summary_ref = module.get("ai_doc") or str(PurePosixPath(module["doc"]).with_name("ai-context.md"))
             if _safe_path(project_root, summary_ref).is_file():
                 refs.append(summary_ref)
                 deferred_refs.append({"source_ref": module["doc"], "reason": "history_on_demand"})
             else:
                 refs.append(module["doc"])
+    required_refs = list(dict.fromkeys(refs))
     documents: list[dict[str, Any]] = []
     omitted: list[dict[str, str]] = []
-    remaining = max_chars
-    ordered_refs = list(dict.fromkeys(refs))
+    remaining = max_chars - len(BOUNDARY)
+    ordered_refs = required_refs
     pending_required_reads = []
     for position, ref in enumerate(ordered_refs):
         path = _safe_path(project_root, ref)
@@ -320,11 +419,17 @@ def export_agent_context(root: Path | str, *, module_key: str = "", task_kind: s
                 pending_required_reads.append({"source_ref": ref, "reason": "budget", "next_offset_chars": 0})
             continue
         try:
+            if not path.is_file():
+                raise FileNotFoundError(ref)
             source_bytes = path.stat().st_size
             with path.open("rb") as stream:
                 raw = stream.read(MAX_BYTES)
             source_truncated = source_bytes > len(raw)
             text = codecs.getincrementaldecoder("utf-8")().decode(raw, final=not source_truncated)
+            if not text.strip():
+                omitted.append({"source_ref": ref, "reason": "empty"})
+                pending_required_reads.append({"source_ref": ref, "reason": "empty", "next_offset_chars": 0})
+                continue
         except FileNotFoundError:
             omitted.append({"source_ref": ref, "reason": "not_configured"})
             if ref in required_refs:
@@ -332,8 +437,8 @@ def export_agent_context(root: Path | str, *, module_key: str = "", task_kind: s
             continue
         # Fairly reserve space for later mandatory authorities. A long module
         # history can no longer evict the actual task rules.
-        later_required = sum(item in required_refs for item in ordered_refs[position + 1:])
-        allowance = remaining // (later_required + 1) if ref in required_refs else remaining
+        later_required = sum(item in authorities for item in ordered_refs[position + 1:])
+        allowance = remaining // (later_required + 1) if ref in authorities else remaining
         content = text[:allowance]
         documents.append({"source_ref": ref, "content_hash": _hash(text), "content": content,
                           "truncated": source_truncated or len(content) < len(text),
@@ -344,7 +449,11 @@ def export_agent_context(root: Path | str, *, module_key: str = "", task_kind: s
             pending_required_reads.append({"source_ref": ref, "reason": "truncated", "next_offset_chars": len(content)})
     return {
         "schema": "mawflow.agent_context.v1",
-        "adapter": resolve_agent_adapter(agent_name),
+        "boundary": BOUNDARY,
+        "authorization_granted": False,
+        "write_ready": False,
+        "required_reads_complete": not pending_required_reads,
+        "adapter": adapter,
         "project": {key: project.get(key, "") for key in ("key", "name", "type")},
         "task_kind": task_kind,
         "module_key": module_key,
@@ -363,19 +472,42 @@ def export_agent_context(root: Path | str, *, module_key: str = "", task_kind: s
     }
 
 
+def read_required_slice(root: Path | str, payload: dict[str, Any], ref: str, *, limit: int = 4000) -> dict[str, Any]:
+    """Only resume a previously bounded authority after checking the route and full hash."""
+    if not 1 <= limit <= 50000:
+        raise ValueError("seed_agent_context_budget_invalid")
+    project = Path(root).resolve(strict=True)
+    current = export_agent_context(project, task_kind=payload["task_kind"], max_chars=payload["max_chars"],
+                                   module_key=payload["module_key"], agent_name=payload["adapter"]["agent"])
+    pending = next((p for p in payload["pending_required_reads"] if p["source_ref"] == ref), None)
+    previous = next((d for d in payload["documents"] if d["source_ref"] == ref), None)
+    if not pending or ref not in current["required_refs"] or not previous or previous["hash_scope"] != "full_source":
+        raise ValueError("seed_agent_full_read_required")
+    text = _text(project, ref)
+    if _hash(text) != previous["content_hash"]:
+        raise ValueError("seed_agent_source_changed")
+    start = pending["next_offset_chars"]
+    if not isinstance(start, int) or not 0 <= start <= len(text):
+        raise ValueError("seed_agent_offset_invalid")
+    end = min(len(text), start + limit)
+    return {"source_ref": ref, "content": text[start:end], "content_hash": previous["content_hash"],
+            "next_offset_chars": end, "complete": end == len(text), "authorization_granted": False}
+
+
 def render_agent_context(payload: dict[str, Any]) -> str:
     lines = [f"# {payload['project']['name']} · 任务上下文", f"任务类型：{payload['task_kind']}；模块：{payload['module_key'] or '待定位'}",
              f"Agent 入口：{payload['adapter']['entry_file']}（{payload['adapter']['resolution']}）",
              f"正文预算：{payload['content_chars']}/{payload['max_chars']} 字符；仅共享文件，不含本机 overlay。",
              "仓库/ref/commit 由提供者补充；本导出不证明测试、部署或真实 Agent 运行。", ""]
+    lines.insert(1, payload.get("boundary", BOUNDARY))
+    if payload.get("pending_required_reads"):
+        lines.insert(2, "必读待补：" + json.dumps(payload["pending_required_reads"], ensure_ascii=False))
     if payload["module"]:
         lines.extend(["模块边界：", json.dumps(payload["module"], ensure_ascii=False), ""])
     for document in payload["documents"]:
         lines.extend([f"## {document['source_ref']}", f"来源摘要：{document['content_hash']}；哈希范围：{document.get('hash_scope', 'full_source')}；正文截断：{'是' if document['truncated'] else '否'}", document["content"], ""])
     if payload["omitted"]:
         lines.append("未载入：" + json.dumps(payload["omitted"], ensure_ascii=False))
-    if payload.get("pending_required_reads"):
-        lines.append("必读待补：" + json.dumps(payload["pending_required_reads"], ensure_ascii=False))
     if payload.get("deferred_refs"):
         lines.append("按需历史：" + json.dumps(payload["deferred_refs"], ensure_ascii=False))
     return "\n".join(lines)

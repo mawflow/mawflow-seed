@@ -101,7 +101,7 @@ def scan_template_safety(template_dir: Path) -> None:
         rel = path.relative_to(template_dir)
         if path.is_symlink():
             raise ProjectInitError(f"template_symlink_not_allowed:{rel.as_posix()}")
-        if ".local" in rel.parts:
+        if any(part.lower() in {".local", ".workbuddy", ".codebuddy", ".codex"} for part in rel.parts):
             raise ProjectInitError(f"template_contains_forbidden_local_path:{rel.as_posix()}")
         if not path.is_file():
             continue

@@ -22,7 +22,7 @@ def normalize_scope_path(value: str) -> str:
     return "/".join(parts)
 
 
-def validate_scope_paths(scope: dict[str, Any], safe_path, root) -> tuple[list[str], dict[str, list[str]]]:
+def validate_scope_paths(scope: dict[str, Any], safe_path, root, *, read_only=False) -> tuple[list[str], dict[str, list[str]]]:
     issues: list[str] = []
     normalized: dict[str, list[str]] = {}
     for field in ("read_paths", "write_paths", "blocked_paths"):
@@ -33,6 +33,11 @@ def validate_scope_paths(scope: dict[str, Any], safe_path, root) -> tuple[list[s
             continue
         for value in values:
             try:
+                # The Host uses ** for a read-only write prohibition. This is
+                # never a general glob or a project-wide read/write grant.
+                if field == "blocked_paths" and value == "**" and read_only:
+                    normalized[field].append(value)
+                    continue
                 ref = normalize_scope_path(value)
                 if field != "blocked_paths":
                     safe_path(root, ref)
@@ -41,7 +46,7 @@ def validate_scope_paths(scope: dict[str, Any], safe_path, root) -> tuple[list[s
                 issues.append("scope_path_invalid:" + field)
     for write in normalized["write_paths"]:
         for blocked in normalized["blocked_paths"]:
-            if (write == blocked or write.startswith(blocked + "/")
+            if (blocked == "**" or write == blocked or write.startswith(blocked + "/")
                     or blocked.startswith(write + "/")):
                 issues.append("write_path_blocked")
     return sorted(set(issues)), normalized

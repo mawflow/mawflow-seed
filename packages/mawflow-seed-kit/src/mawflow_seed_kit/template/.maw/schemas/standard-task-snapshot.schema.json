@@ -283,6 +283,9 @@
               }
             }
           }
+        },
+        "require_formal": {
+          "type": "boolean"
         }
       }
     },
@@ -532,6 +535,27 @@
                 },
                 "knowledge_reuse": {
                   "type": "boolean"
+                },
+                "ownership_change": {
+                  "type": "boolean"
+                },
+                "collaboration": {
+                  "type": "boolean"
+                },
+                "role_journey": {
+                  "type": "boolean"
+                },
+                "recovery": {
+                  "type": "boolean"
+                },
+                "user_visible_change": {
+                  "type": "boolean"
+                },
+                "customer_candidate": {
+                  "type": "boolean"
+                },
+                "experience_created": {
+                  "type": "boolean"
                 }
               },
               "required": [],
@@ -618,6 +642,13 @@
         "minLength": 1
       },
       "uniqueItems": true
+    },
+    "delivery_refs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
     }
   },
   "allOf": [
@@ -653,6 +684,38 @@
                 ]
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "task_kind": {
+            "const": "deploy"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "const": "deployment"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "task_kind": {
+            "const": "deliver"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "const": "delivery"
           }
         }
       }

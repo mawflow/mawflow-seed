@@ -1,5 +1,6 @@
 <!-- mawflow:bootstrap:start -->
 # MAWflow Agent 入口
+WorkBuddy 桌面端和 CLI 请先读取 [WORKBUDDY.md](WORKBUDDY.md)，再按下列共享入口执行。
 Read [AI_START_HERE.md](AI_START_HERE.md) before working in this project.
 共享规则与项目事实以 `.maw/agent-entry.yaml`、`.maw/agent-rules.yaml` 为准。
 只读取本任务所需的模块和文档；先确认允许路径、禁止路径及验证命令。

@@ -1,0 +1,12 @@
+# 仅比较受管资料元数据。示例摘要为占位，真实用途和授权由资料管理方核对。
+schema: mawflow.material_inventory.v1
+project_key: example-only
+purpose: offline-review
+materials:
+- key: worksheet
+  version: '1'
+  content_hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  purpose: offline-review
+  authorization_ref: example:not-authorized
+  status: active
+evidence: []

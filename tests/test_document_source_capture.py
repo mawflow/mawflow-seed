@@ -210,3 +210,15 @@ def test_malformed_predecessor_is_rejected_with_safe_error(tmp_path, payload):
     payload["capture_id"] = "safe-error"
     with pytest.raises(ValueError, match="supersedes_source_invalid"):
         record(tmp_path, payload)
+
+
+@pytest.mark.parametrize("event_version,source_version", [(1, 2), (2, 3), (3, 4)])
+def test_preferred_event_and_legacy_preview_versions(tmp_path, event_version, source_version):
+    event = json.loads((ROOT / "docs/intake/event-template.json").read_text())
+    assert event["schema"] == "mawflow.document_work_event.v3"
+    event["schema"] = f"mawflow.document_work_event.v{event_version}"
+    source = capture_source.event_payload(event)
+    assert source["schema"] == f"mawflow.document_source.v{source_version}"
+    receipt = capture_source.capture(tmp_path, event, action="preview-event")
+    assert receipt["status"] == "planned" and not receipt["changed_paths"]
+    assert not list(tmp_path.iterdir())

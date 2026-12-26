@@ -1,9 +1,14 @@
 # MAWflow CLI
 
-CLI 是确定性的终端接口，适合极客、高频操作和自动化。
+下面是独立示例，按项目实际选择。已有 Seed 直接检查现有配置，初始化后默认组件为空。`component init` 是兼容入口，同一组件只登记一次。
 
 ```bash
-# 统一添加入口；默认项目内源码
+# 未接入 Seed 的 Git 仓库先预览，授权后再初始化
+mawflow project init --root . --plan
+mawflow project init --root .
+mawflow project doctor --root .
+
+# 统一添加入口，默认项目内源码
 mawflow component add api --type backend
 
 # 一个 MAWflow 项目可登记多个独立子项目
@@ -23,12 +28,6 @@ mawflow component add worker --type backend --source-mode external_git \
   --repository-url https://git.example.com/team/worker.git \
   --source-directory /path/on/this-device/worker \
   --git-access-profile mawgit://example-profile
-
-# 在当前 Git 仓库建立 Seed（新目录先 git init）
-mawflow project init .
-
-# 创建空组件目录与组件说明，默认禁用
-mawflow component init api --type backend
 
 # 把已有目录纳入治理，不覆盖源码
 mawflow component adopt code/legacy --key legacy --type custom
@@ -62,12 +61,16 @@ mawflow project sources consolidate --plan
 ```bash
 mawflow-seed-kit doctor agents .
 mawflow-seed-kit context . --agent codex --module <module-key> --max-chars 12000 --format markdown
+mawflow-seed-kit context . --agent workbuddy --task-kind review --format json
+mawflow-seed-kit context . --agent workbuddy_cli --task-kind review --format json
 mawflow-seed-kit context . --agent unknown --task-kind review --format json
 ```
 
 Agent 身份未知时统一使用 `AI_START_HERE.md`。静态 ready 只证明入口契约，通过真实会话验收后才能声明运行验证通过。
 
-模板升级统一采用已验证公共稳定 tag 与同版本 Kit；仅平台主仓由自身项目身份及源码绑定读取独立 Seed Git 目录。`mawflow project drift` 与项目计划脚本共用 Seed Kit >=2.12.0 实现。来源或基线迁移必须先预览并验证，不能只换 URL 或清空旧基线。
+## 模板漂移与授权
+
+`mawflow project drift --root .` 或 `python3 ops/scripts/plan-template-drift.py --format json` 只输出差异与复核项。仅经核验的平台主仓可从注册绑定的独立 Seed Git 目录读取固定提交。其它派生项目采用已验证公共稳定 tag 与同版本 Kit。来源或基线迁移先预览并验证，保留完整基线与单项采用记录。遇到 `seed_target_mismatch` 暂停升级，核对候选、分支和工作副本。按[派生升级指令](docs/ai-instructions/instructions/derived-template-drift-upgrade.md)在授权范围内继续。
 
 ## 阶段规范
 

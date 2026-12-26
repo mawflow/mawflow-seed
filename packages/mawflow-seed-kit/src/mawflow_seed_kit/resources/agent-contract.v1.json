@@ -239,7 +239,7 @@
         "status": "supported"
       },
       "workbuddy": {
-        "file": "AGENTS.md",
+        "file": "WORKBUDDY.md",
         "loader": "instructions",
         "status": "supported"
       },
@@ -251,6 +251,11 @@
       "chatgpt_web": {
         "file": "CHATGPT.md",
         "loader": "repository_links",
+        "status": "supported"
+      },
+      "workbuddy_cli": {
+        "file": "WORKBUDDY.md",
+        "loader": "instructions",
         "status": "supported"
       }
     },
@@ -287,7 +292,7 @@
       "status": "supported"
     },
     "workbuddy": {
-      "file": "AGENTS.md",
+      "file": "WORKBUDDY.md",
       "loader": "instructions",
       "status": "supported"
     },
@@ -299,6 +304,11 @@
     "chatgpt_web": {
       "file": "CHATGPT.md",
       "loader": "repository_links",
+      "status": "supported"
+    },
+    "workbuddy_cli": {
+      "file": "WORKBUDDY.md",
+      "loader": "instructions",
       "status": "supported"
     }
   },
@@ -424,5 +434,10 @@
         "structured tool access under project authorization"
       ]
     }
+  },
+  "legacy_rule_hashes": {
+    "browser_connection_recovery": [
+      "sha256:4091226c6f85f625ec19f38badaf1493311692e02d626f033b9a81937b19fb36"
+    ]
   }
 }

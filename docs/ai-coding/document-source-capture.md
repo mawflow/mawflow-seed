@@ -22,7 +22,7 @@ read_contract:
 
 ## 记录内容与状态
 
-采用 `mawflow.document_source.v1` JSON 输入，由工具生成带 front matter 的 Markdown。字段示例见 [输入模板](../intake/source-template.json)。`capture_id` 是小写稳定 ID，例如日期加主题及短序号；`captured_at` 带时区，不使用当前时间作为重复请求的新 ID。
+新收录优先用[工作事件模板](../intake/event-template.json)填写 `mawflow.document_work_event.v3`，预览并核对生成的 `mawflow.document_source.v4`。旧事件 v1、v2 分别保留到来源 v2、v3 的映射。独立 `mawflow.document_source.v1` 输入仅供[历史格式兼容](../intake/source-template.json)。`capture_id` 是小写稳定 ID，例如日期加主题及短序号；`captured_at` 带时区，不使用当前时间作为重复请求的新 ID。
 
 每项有稳定 `key`、类型、结论或问题、六卷归属、模块、责任角色、三类状态、下一步和已有对象引用。完整引用为 `capture_id#item_key`。三类状态彼此独立：
 
@@ -47,11 +47,11 @@ read_contract:
 工具只依赖 Python 标准库，不依赖 Host、MCP、联网或特定 AI 客户端。
 
 ```bash
-python3 ops/scripts/capture-document-source.py preview --root . --input <临时输入.json>
-python3 ops/scripts/capture-document-source.py record --root . --input <临时输入.json> --work-intent modify
+python3 ops/scripts/capture-document-source.py preview-event --root . --input -
+python3 ops/scripts/capture-document-source.py record-event --root . --input - --work-intent modify
 ```
 
-临时输入放在任务允许的临时目录，或通过 `--input -` 标准输入传递。模板用于理解格式，不把模板里的问题当项目事实执行。回执给出相对路径、哈希、条目数及 `planned` / `recorded` / `unchanged`。工具拒绝相同 ID 的不同内容，原子写入且回读核对；错误仅输出安全错误码。记录后查看生成页、执行相关校验，按项目策略精确提交；最终收口给出 `document_source_capture` 回执或未收录原因。
+每条命令从标准输入读取同一工作事件 JSON，只有获准写入后才可执行 `record-event`。处理独立旧来源输入时使用 `preview`、`record` 和 `check`。需要临时输入时只使用获准路径。模板用于理解格式，不把模板里的问题当项目事实执行。回执给出相对路径、哈希、条目数及 `planned` / `recorded` / `unchanged`。工具拒绝相同 ID 的不同内容，原子写入且回读核对；错误仅输出安全错误码。记录后查看生成页、执行相关校验，按项目策略精确提交；最终收口给出 `document_source_capture` 回执或未收录原因。
 
 当可用工具不存在时，仍先形成同一契约的摘要，在允许的写入范围内可人工创建同格式文件并校验，不能宣称工具已执行。工具失败时保留失败状态与待处理内容，不能以任务完成为由静默丢弃。
 
@@ -75,7 +75,7 @@ Git Seed 和 Kit 必须同时包含此文档、输入模板、采集脚本和 Ag
 
 ## v2：业务口径与 AI 工作过程
 
-新收录使用 `mawflow.document_source.v2`，旧 v1 原文仍然有效，不批量改写。v2 在原字段上增加可选 `business`、`activity`、`resolves` 和事件 `context`。没有业务事项标识的旧来源不能仅凭标题相似升级成当前业务口径；先通过明确的迁移/确认记录关联。
+历史 `mawflow.document_source.v2` 与 v1 原文仍然有效，不批量改写。v2 在原字段上增加可选 `business`、`activity`、`resolves` 和事件 `context`。没有业务事项标识的旧来源不能仅凭标题相似升级成当前业务口径；先通过明确的迁移/确认记录关联。
 
 `business` 只能用于 requirement/decision，包含：
 

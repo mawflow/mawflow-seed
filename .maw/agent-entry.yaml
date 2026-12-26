@@ -238,7 +238,11 @@ tool_adapters:
     loader: repository_links
     status: supported
   workbuddy:
-    file: AGENTS.md
+    file: WORKBUDDY.md
+    loader: instructions
+    status: supported
+  workbuddy_cli:
+    file: WORKBUDDY.md
     loader: instructions
     status: supported
 external_agent_skills:
@@ -255,6 +259,7 @@ external_agent_skills:
 validation:
   doctor_checks:
   - AGENTS.md exists
+  - WORKBUDDY.md exists
   - AI_START_HERE.md exists
   - .maw/agent-entry.yaml exists
   - .maw/project.yaml exists

@@ -445,3 +445,114 @@ def test_distributed_planner_and_git_identity_match_seed_kit():
     assert (kit / "git_identity.py").read_bytes() == git_identity
     assert (kit / "template/ops/lib/seed_git_identity.py").read_bytes() == git_identity
     assert (kit / "template/ops/scripts/plan-release-components.py").read_bytes() == SCRIPT.read_bytes()
+
+
+def _target_check(root, *flags, error=False, phrase="#发布全部 到 staging"):
+    result = subprocess.run([sys.executable, str(SCRIPT), phrase, "--root", str(root),
+                             "--no-fetch", "--format", "json", *flags], text=True, capture_output=True)
+    assert result.returncode == (2 if error else 0), result.stdout + result.stderr
+    doc = json.loads(result.stdout)
+    if error:
+        assert doc.get("error") and "included_components" not in doc
+        assert not (root / "artifacts").exists()
+    return doc
+
+
+@pytest.mark.parametrize("fault", ["wrong_env", "disabled", "wrong_role", "duplicate", "empty",
+                                    "empty_registry", "other_only", "all_disabled", "duplicate_ref",
+                                    "component_disabled", "arg_conflict", "outside", "wrong_state"])
+def test_reject_unsafe_targets_before_recording(tmp_path, fault):
+    _project(tmp_path)
+    path = tmp_path / ".maw/deployments.yaml"
+    targets = yaml.safe_load(path.read_text())["deployment_targets"]
+    target = targets[0]
+    flags = ["--deployment-target", "staging-api"]
+    if fault == "wrong_env":
+        target.update(environment_key="production", environment_role="production")
+    if fault == "wrong_role":
+        target["environment_role"] = "production"
+    if fault == "disabled":
+        target["enabled"] = False
+    if fault == "duplicate":
+        targets.append(dict(target))
+    if fault == "empty":
+        target["component_refs"] = []
+    if fault == "duplicate_ref":
+        target["component_refs"] = ["api", "api"]
+    if fault == "component_disabled":
+        config = tmp_path / ".maw/components.yaml"
+        components = yaml.safe_load(config.read_text())
+        components["components"][0]["enabled"] = False
+        _write(config, components)
+    if fault == "arg_conflict":
+        flags.extend(["--environment", "production"])
+    if fault == "outside":
+        flags.extend(["--component", "web"])
+    if fault == "wrong_state":
+        config = tmp_path / ".maw/releases.yaml"
+        releases = yaml.safe_load(config.read_text())
+        releases["releases"]["defaults"]["version_tracking"]["state_file_template"] = "{state_dir}/{environment}/{app_key}.json"
+        _write(config, releases)
+    if fault in {"empty_registry", "other_only", "all_disabled"}:
+        flags = []
+        _write(tmp_path / ".maw/environments.yaml", {"environments": {
+            "staging": {"remote_server": {"default_release_components": ["api"]}}}})
+        for entry in targets:
+            if fault == "other_only":
+                entry.update(environment_key="production", environment_role="production")
+            else:
+                entry["enabled"] = False
+        if fault == "empty_registry":
+            targets = []
+    _write(path, {"schema_version": 2, "deployment_targets": targets})
+    _target_check(tmp_path, *flags, "--record-success", error=True, phrase="staging")
+
+
+def test_empty_component_filter_does_not_expand(tmp_path):
+    _project(tmp_path)
+    _target_check(tmp_path, "--component", "", "--deployment-target", "staging-api",
+                  phrase="staging", error=True)
+
+
+def test_legacy_environment_can_only_preview(tmp_path):
+    _project(tmp_path)
+    (tmp_path / ".maw/deployments.yaml").unlink()
+    _write(tmp_path / ".maw/environments.yaml", {"environments": {
+        "staging": {"remote_server": {"default_release_components": ["api"]}}}})
+    plan = _target_check(tmp_path)
+    assert plan["preview_only"] and plan["warnings"]
+    assert plan["selected_components"] == ["api"]
+    _target_check(tmp_path, "--record-success", error=True)
+
+
+def test_declared_alias_and_local_role_share_one_state(tmp_path):
+    _project(tmp_path)
+    env = {"environment_model": {"aliases": {"test": "local", "dev": "test"}},
+           "environments": {"local": {"role": "local_development"}}}
+    _write(tmp_path / ".maw/environments.yaml", env)
+    config = tmp_path / ".maw/deployments.yaml"
+    target = yaml.safe_load(config.read_text())["deployment_targets"][0]
+    target.update(key="dev-box", environment_key="local", environment_role="local")
+    _write(config, {"deployment_targets": [target]})
+    _commit(tmp_path, ".maw/deployments.yaml", config.read_text())
+    _commit(tmp_path, ".maw/environments.yaml", (tmp_path / ".maw/environments.yaml").read_text())
+    plan = _target_check(tmp_path, "--record-success", phrase="#发布全部 到测试")
+    assert plan["recorded_state_files"] == ["artifacts/release-state/local/dev-box/api.json"]
+    assert _target_check(tmp_path, phrase="dev")["skipped_components"] == ["api"]
+    env["environment_model"]["aliases"]["local"] = "dev"
+    _write(tmp_path / ".maw/environments.yaml", env)
+    result = subprocess.run([sys.executable, str(SCRIPT), "test", "--root", str(tmp_path),
+                             "--format", "json"], text=True, capture_output=True, timeout=5)
+    assert result.returncode == 2 and "error" in json.loads(result.stdout)
+
+
+@pytest.mark.parametrize("field", ["environment", "deployment_target_key", "app_key"])
+def test_success_state_from_another_target_cannot_advance(tmp_path, field):
+    _project(tmp_path)
+    result = _record_all(tmp_path)
+    state = tmp_path / result["recorded_state_files"][0]
+    state.write_text(json.dumps({**json.loads(state.read_text()), field: "elsewhere"}))
+    original = state.read_bytes()
+    plan = _plan(tmp_path)
+    assert plan["blocked"] and plan["components"][0]["decision"] == "blocked"
+    assert state.read_bytes() == original

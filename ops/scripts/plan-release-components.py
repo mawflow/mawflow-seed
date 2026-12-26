@@ -37,7 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--root", default=".", help="Project root. Default: current directory.")
     parser.add_argument("--profile", default=None, help="Config profile. Default: project default.")
-    parser.add_argument("--environment", help="Target environment key. Overrides positional target.")
+    parser.add_argument("--environment", help="Target environment key. Must agree with an explicit positional environment.")
     parser.add_argument("--deployment-target", help="Stable deployment target key from .maw/deployments.yaml.")
     parser.add_argument("--component", action="append", dest="components", help="Limit to an app_key. Repeatable.")
     parser.add_argument("--all", action="store_true", dest="all_components", help="Plan all explicitly configured components in the selected deployment target; unchanged components still skip.")
@@ -98,7 +98,9 @@ def load_configs(args: argparse.Namespace, root: Path) -> Tuple[Dict[str, Any], 
         loader.load_domain("releases"),
         loader.load_domain("environments"),
         loader.load_domain("components"),
-        loader.load_domain("deployments"),
+        loader.load_domain("deployments") or (
+            {"deployment_targets": []} if (root / ".maw/deployments.yaml").exists() else {}
+        ),
         loader.load_domain("code-sources"),
         loader.load_domain("code-source-bindings"),
         loader.load_domain("component-sources"),
@@ -138,6 +140,34 @@ def release_all_target(target: str, releases: Dict[str, Any]) -> Tuple[str, bool
     return (f"发布{match.group(1)}", True) if match else (target, False)
 
 
+def canonical_environment(value: str, environments: Dict[str, Any]) -> str:
+    aliases = (environments.get("environment_model") or {}).get("aliases") or {}
+    seen = set()
+    while value in aliases:
+        if value in seen or value in {"local", "staging", "production"}:
+            raise RuntimeError(f"环境别名 {value} 循环或覆盖了标准环境；请修正 environment_model.aliases")
+        seen.add(value)
+        value = str(aliases[value] or "").strip()
+    if not value:
+        raise RuntimeError("环境别名没有有效目标")
+    if "test" in seen and value != "local":
+        raise RuntimeError("test 别名必须指向 local；远程测试请显式选择相应环境")
+    return value
+
+
+def resolve_environment_role(environment: str, environments: Dict[str, Any]) -> str:
+    config = (environments.get("environments") or {}).get(environment) or {}
+    role = str(config.get("role") or "")
+    mapped = {"local_development": "local", "production_like_validation": "staging",
+              "compatibility": "local"}.get(role, role)
+    standard = {"test": "local", "local": "local", "staging": "staging", "production": "production"}
+    if environment in standard and mapped and standard[environment] != mapped:
+        raise RuntimeError(f"环境 {environment} 与声明角色 {role} 冲突")
+    if mapped and mapped not in {"local", "staging", "production"}:
+        raise RuntimeError(f"环境 {environment} 的角色 {role} 无法识别")
+    return mapped or standard.get(environment, "staging")
+
+
 def parse_component_scope(value: Any) -> List[str]:
     if value is None:
         return []
@@ -159,10 +189,11 @@ def deployment_target_registry(deployments: Dict[str, Any]) -> Dict[str, Dict[st
     result: Dict[str, Dict[str, Any]] = {}
     for item in deployments.get("deployment_targets") or []:
         if not isinstance(item, dict):
-            continue
+            raise RuntimeError("部署目标必须是对象")
         key = str(item.get("key") or "").strip()
-        if key:
-            result[key] = item
+        if key != item.get("key") or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,159}", key) or key in result:
+            raise RuntimeError(f"部署目标标识无效或重复：{key}；请核对 .maw/deployments.yaml")
+        result[key] = item
     return result
 
 
@@ -174,22 +205,29 @@ def resolve_deployment_target(
     environments: Dict[str, Any],
 ) -> Dict[str, Any]:
     registry = deployment_target_registry(deployments)
-    if requested_key:
-        target = registry.get(requested_key)
-        if target is None:
+    if deployments or requested_key:
+        if requested_key and requested_key not in registry:
             raise RuntimeError(f"部署目标 {requested_key} 不存在于 .maw/deployments.yaml")
+        matches = [
+            item for key, item in registry.items()
+            if (not requested_key or key == requested_key)
+            and item.get("enabled") is True
+            and canonical_environment(str(item.get("environment_key") or ""), environments) == environment
+        ]
+        if not matches:
+            raise RuntimeError(f"环境 {environment} 无匹配的启用目标 {requested_key}，请核对环境与 enabled")
+        if len(matches) > 1:
+            keys = ", ".join(item["key"] for item in matches)
+            raise RuntimeError(f"环境 {environment} 存在多个部署目标（{keys}）；必须通过 --deployment-target 精确选择")
+        target = matches[0]
+        if target.get("environment_role") != environment_role:
+            raise RuntimeError(f"部署目标 {target['key']} 的角色与 {environment} 不符，请核对 environment_role")
+        refs = target.get("component_refs")
+        if not isinstance(refs, list) or not refs or any(
+            not isinstance(ref, str) or not ref.strip() or "," in ref or ref.strip() != ref for ref in refs
+        ) or len(set(refs)) != len(refs):
+            raise RuntimeError(f"部署目标 {target['key']} 的 component_refs 范围为空、无效或重复")
         return dict(target)
-    matches = [
-        dict(item)
-        for item in registry.values()
-        if item.get("enabled", True) is not False
-        and str(item.get("environment_key") or "") == environment
-    ]
-    if len(matches) == 1:
-        return matches[0]
-    if len(matches) > 1:
-        keys = ", ".join(str(item.get("key")) for item in matches)
-        raise RuntimeError(f"环境 {environment} 存在多个部署目标（{keys}）；必须通过 --deployment-target 精确选择")
     legacy_components = read_default_components(environments, environment)
     return {
         "key": f"{environment}-default",
@@ -211,6 +249,8 @@ def component_registry(components_doc: Dict[str, Any]) -> Dict[str, Dict[str, An
         key = str(item.get("key") or "").strip()
         app_key = str(item.get("app_key") or key).strip()
         if app_key:
+            if app_key in result:
+                raise RuntimeError(f"组件 app_key 重复：{app_key}")
             result[app_key] = item
     return result
 
@@ -362,8 +402,12 @@ def validate_components(
     for app_key in app_keys:
         if app_key not in registry:
             errors.append(f"组件 {app_key} 不存在于 .maw/components.yaml")
+        elif registry[app_key].get("enabled") is False:
+            errors.append(f"组件 {app_key} 已停用")
         if app_key not in release_components:
             errors.append(f"组件 {app_key} 不存在于 .maw/releases.yaml releases.components")
+        elif (release_components[app_key] or {}).get("enabled") is False:
+            errors.append(f"组件 {app_key} 的发布配置已停用")
     return errors
 
 
@@ -372,6 +416,8 @@ def state_file_path(root: Path, releases: Dict[str, Any], environment: str, depl
     tracking = defaults.get("version_tracking") or {}
     state_dir = str(tracking.get("state_dir") or "artifacts/release-state")
     template = str(tracking.get("state_file_template") or "{state_dir}/{environment}/{deployment_target_key}/{app_key}.json")
+    if not all("{" + key + "}" in template for key in ("environment", "deployment_target_key", "app_key")):
+        raise RuntimeError("发布状态路径必须隔离环境、部署目标与组件，旧版路径只允许兼容读取")
     path_text = template.format(
         state_dir=state_dir,
         environment=environment,
@@ -666,6 +712,12 @@ def plan_component(
         item["reason"] = state_error
         return item
 
+    if state and any(key in state and state[key] != item[key]
+                     for key in ("environment", "deployment_target_key", "app_key")):
+        item["decision"] = "blocked"
+        item["reason"] = "发布状态与当前环境、目标或组件不符，请核对原始发布记录。"
+        return item
+
     if source_context.get("status") == "blocked":
         item["decision"] = "blocked"
         item["reason"] = str(source_context.get("error") or "组件源码未就绪")
@@ -830,8 +882,14 @@ def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
         raise RuntimeError("必须提供发布目标，例如 发布测试、发布上线、发布生产 或 --environment staging")
 
     environment, remote_server, alias_key = resolve_environment(target, releases)
-    environment_config = (environments.get("environments") or {}).get(environment) or {}
-    environment_role = "production" if str(environment_config.get("role") or "") == "production" else ("local" if environment == "test" else "staging")
+    environment = canonical_environment(environment, environments)
+    # A bare "发布全部" supplies a default, not a conflicting explicit environment.
+    explicit, _ = release_all_target(args.target or "", {})
+    if args.environment and explicit:
+        positional = canonical_environment(resolve_environment(explicit, releases)[0], environments)
+        if positional != environment:
+            raise RuntimeError("发布口令与 --environment 冲突，请只选择一个环境")
+    environment_role = resolve_environment_role(environment, environments)
     deployment_target = resolve_deployment_target(
         args.deployment_target or "",
         environment,
@@ -839,21 +897,25 @@ def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
         deployments,
         environments,
     )
-    environment = str(deployment_target.get("environment_key") or environment)
-    environment_role = str(deployment_target.get("environment_role") or environment_role)
+    legacy = deployment_target.get("implicit_legacy") is True
+    if legacy and args.record_success:
+        raise RuntimeError("历史 remote_server 名单仅支持兼容预览，请先显式登记部署目标")
+    if legacy:
+        args = argparse.Namespace(**{**vars(args), "no_fetch": True})
     deployment_target_key = str(deployment_target.get("key") or f"{environment}-default")
     registry = component_registry(components_doc)
     target_components = parse_component_scope(deployment_target.get("component_refs"))
-    selected_components = args.components or target_components
-    selected_components = parse_component_scope(selected_components)
+    selected_components = parse_component_scope(args.components) if args.components is not None else target_components
+    if not selected_components or len(set(selected_components)) != len(selected_components):
+        raise RuntimeError("发布组件范围为空或重复，请明确选择组件")
     validation_errors = validate_components(selected_components, registry, releases)
     outside_scope = sorted(set(selected_components) - set(target_components))
     if outside_scope:
         validation_errors.append(
             f"组件 {', '.join(outside_scope)} 不在部署目标 {deployment_target_key} 的显式 component_refs 范围内"
         )
-    if not selected_components:
-        validation_errors.append(f"部署目标 {deployment_target_key} 没有显式组件范围；空范围不会解释为全部组件")
+    if validation_errors:
+        raise RuntimeError("；".join(validation_errors))
     candidate = resolve_commit(root, args.candidate_commit or "HEAD")
     scope_fingerprint = "sha256:" + hashlib.sha256(
         json.dumps(
@@ -877,6 +939,8 @@ def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
 
     plan: Dict[str, Any] = {
         "target": target,
+        "preview_only": legacy,
+        "warnings": ["未采用部署目标，使用 remote_server.default_release_components 仅作兼容预览"] if legacy else [],
         "scope": "all_configured_target_components" if all_components else "configured_target_components",
         "alias_key": alias_key,
         "environment": environment,
@@ -898,9 +962,6 @@ def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
         "included_components": [],
         "skipped_components": [],
     }
-
-    if validation_errors:
-        plan["blocked"] = True
 
     if plan["worktree_check"]["status"] == "blocked":
         plan["blocked"] = True
@@ -985,6 +1046,8 @@ def compute_plan(args: argparse.Namespace) -> Dict[str, Any]:
 
 
 def print_text(plan: Dict[str, Any]) -> None:
+    for warning in plan.get("warnings", []):
+        print(f"注意: {warning}")
     print(f"发布目标: {plan['target']} -> {plan['environment']}")
     print(f"部署目标: {plan['deployment_target_key']} ({plan['environment_role']})")
     if plan.get("remote_server"):

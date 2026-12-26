@@ -16,6 +16,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from uuid import uuid4
 
 
 try:
@@ -99,6 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--task-key", default="")
     parser.add_argument("--task-version", default="")
+    parser.add_argument("--run-ref", default="")
     parser.add_argument("--format", choices=["json", "markdown", "text"], default="json")
     parser.add_argument("--output", default="-", help="Output path or '-' for stdout.")
     return parser
@@ -545,12 +547,9 @@ def _test_counts(output: str) -> Dict[str, int]:
 
 
 def run_command(root: Path, item: Dict[str, Any], log_dir: Path, timeout: int) -> Dict[str, Any]:
-    component = item["component"]
-    suite_key = str(item.get("suite_key") or item.get("suite") or "test")
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    suffix = hashlib.sha256(json.dumps(item["command"]).encode("utf-8")).hexdigest()[:8]
     log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / f"{timestamp}-{component}-{suite_key}-{suffix}.log"
+    # Contract keys are metadata, never path fragments.
+    log_path = log_dir / f"{uuid4().hex}.log"
     rel_log_path = project_relative(root, log_path)
     started_at = _now()
     started = time.monotonic()
@@ -568,7 +567,8 @@ def run_command(root: Path, item: Dict[str, Any], log_dir: Path, timeout: int) -
                 "counts": {"passed": 0, "failed": 0, "skipped": 0},
             }
         )
-        log_path.write_text(item["summary"] + "\n", encoding="utf-8")
+        with log_path.open("x", encoding="utf-8") as stream:
+            stream.write(item["summary"] + "\n")
         return item
     command_timeout = int(item.get("timeout_seconds") or timeout)
     proc = subprocess.run(
@@ -581,7 +581,8 @@ def run_command(root: Path, item: Dict[str, Any], log_dir: Path, timeout: int) -
         check=False,
     )
     output = _redact_log(proc.stdout or "")
-    log_path.write_text(output, encoding="utf-8")
+    with log_path.open("x", encoding="utf-8") as stream:
+        stream.write(output)
     counts = _test_counts(output)
     common = {
         "started_at": started_at,
@@ -590,13 +591,17 @@ def run_command(root: Path, item: Dict[str, Any], log_dir: Path, timeout: int) -
         "counts": counts,
         "log_path": rel_log_path,
     }
-    if is_pytest_no_tests(item, proc.returncode, output):
+    no_tests = is_pytest_no_tests(item, proc.returncode, output)
+    all_skipped = (item.get("suite") == "test" and proc.returncode == 0
+                   and counts["skipped"] > 0 and not counts["passed"] and not counts["failed"])
+    if no_tests or all_skipped:
         item.update(
             {
                 **common,
                 "status": "skipped",
                 "exit_code": proc.returncode,
-                "summary": "skipped: pytest collected no tests",
+                "summary": "skipped: pytest collected no tests" if no_tests else "skipped: all tests skipped",
+                "reason": "no_tests_collected" if no_tests else "all_tests_skipped",
             }
         )
         return item
@@ -617,7 +622,6 @@ def is_pytest_no_tests(item: Dict[str, Any], returncode: int, output: str) -> bo
         returncode == 5
         and len(command) >= 3
         and command[-1] == "pytest"
-        and ("no tests ran" in output or "collected 0 items" in output)
     )
 
 
@@ -699,23 +703,36 @@ def _write_evidence(
     plan = payload["test_plan"]
     commands = payload["project_tests"]["commands"]
     selected = plan["selected_suites"]
+    # Legacy discovery has no registered suite. Keep executed commands visible
+    # without representing them as Test Contract registrations.
+    legacy = plan["contract"]["status"] == "missing"
+    if legacy:
+        selected = [{"key": f"legacy.{index}", "required": True} for index in range(len(commands))]
     suites: List[Dict[str, Any]] = []
-    for suite in selected:
-        items = [item for item in commands if item.get("suite_key") == suite["key"]]
+    for index, suite in enumerate(selected):
+        items = ([commands[index]] if legacy else
+                 [item for item in commands if item.get("suite_key") == suite["key"]])
+        reason = ""
         if suite.get("execution") == "external_capability":
             status = "pending_external"
+            reason = "external_receipt_required"
         elif any(item.get("status") == "failed" for item in items):
             status = "failed"
         elif any(item.get("status") == "blocked" for item in items):
             status = "blocked"
-        elif items and all(item.get("status") in {"passed", "skipped"} for item in items):
+        elif items and all(item.get("status") == "passed" for item in items):
             status = "passed"
         else:
             status = "not_run"
+            reason = next((item.get("reason") or "command_not_run" for item in items
+                           if item.get("status") != "passed"), "no_commands_selected")
         suites.append(
             {
                 "key": suite["key"],
                 "status": status,
+                "reason": reason,
+                "required": bool(suite.get("required")),
+                "registered": not legacy,
                 "command_ref": suite.get("command_ref", ""),
                 "exit_code": next(
                     (
@@ -723,7 +740,7 @@ def _write_evidence(
                         for item in items
                         if item.get("exit_code") not in {None, 0}
                     ),
-                    0 if items else None,
+                    0 if any(item.get("exit_code") == 0 for item in items) else None,
                 ),
                 "duration_seconds": round(
                     sum(float(item.get("duration_seconds") or 0) for item in items), 3
@@ -738,18 +755,30 @@ def _write_evidence(
             }
         )
     statuses = {str(item.get("status") or "") for item in suites}
+    incomplete = [s for s in suites if s["status"] in {"not_run", "pending_external"}]
+    reason = ""
+    blocked = any(not key.startswith("external_browser_journey_pending:") for key in plan["blocked_by"])
     if "failed" in statuses:
         automatic_status = "failed"
-    elif "blocked" in statuses:
+        reason = "command_failed"
+    elif "blocked" in statuses or blocked:
         automatic_status = "blocked"
-    elif statuses & {"pending_external", "not_run"}:
+        reason = "verification_blocked"
+    elif not suites or "passed" not in statuses or any(s["required"] for s in incomplete):
         automatic_status = "partial"
+        reason = ("no_suites_selected" if not suites else
+                  "external_receipt_required" if "pending_external" in statuses else
+                  "required_suite_not_run" if "passed" in statuses else "no_suite_executed")
     else:
         automatic_status = "passed"
     evidence = {
         "schema": "maw.test_evidence.v1",
         "task_key": str(_arg(args, "task_key", "")),
         "task_version": str(_arg(args, "task_version", "")),
+        "run_ref": str(_arg(args, "run_ref", "")),
+        "attempt_id": payload["attempt_id"],
+        "environment": plan["target_environment"],
+        "command_fingerprint": str(_arg(args, "command_fingerprint", "")),
         "source_revision": _git_revision(root),
         "test_plan_fingerprint": plan["fingerprint"],
         "started_at": started_at,
@@ -769,15 +798,22 @@ def _write_evidence(
         "human_gates": plan["manual_gates"],
         "overall": {
             "automatic_status": automatic_status,
+            "reason": reason,
+            "optional_incomplete": [s["key"] for s in incomplete if not s["required"]],
             "human_acceptance_required": any(
                 item.get("key") == "business_acceptance" for item in plan["manual_gates"]
             ),
         },
     }
     log_dir.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    target = log_dir / f"{timestamp}-test-evidence.json"
-    target.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    target = log_dir / "test-evidence.json"
+    with target.open("x", encoding="utf-8") as stream:
+        stream.write(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n")
+    payload["overall"] = evidence["overall"]
+    if automatic_status != "passed" and payload["status"] == "success":
+        unrun = not statuses or statuses == {"not_run"}
+        payload.update(status="not_run" if unrun else "needs_ai", reason=reason,
+                       next_action="stop" if unrun else "ai_takeover", ai_takeover_reason=reason)
     return project_relative(root, target)
 
 
@@ -893,6 +929,11 @@ def build_payload(args: argparse.Namespace) -> Dict[str, Any]:
     plan_core["fingerprint"] = _fingerprint(plan_core)
 
     log_dir = root / str(_arg(args, "log_dir", "artifacts/script-runs/project-tests"))
+    if execute:
+        attempt_id = uuid4().hex
+        identity = [_arg(args, field, "") for field in ("task_key", "task_version", "run_ref")]
+        log_dir = log_dir / f"{_fingerprint(identity)[7:23]}-{attempt_id}"
+        log_dir.mkdir(parents=True, exist_ok=False)
     if execute and not blockers:
         executed: List[Dict[str, Any]] = []
         for item in commands:
@@ -954,7 +995,7 @@ def build_payload(args: argparse.Namespace) -> Dict[str, Any]:
             {"path": contract_rel or ".maw/testing.yaml", "kind": "test_contract"},
             {"path": "code/", "kind": "component_root"},
         ],
-        "log_path": str(_arg(args, "log_dir", "")) if execute else "",
+        "log_path": project_relative(root, log_dir) if execute else "",
         "state_path": "",
         "environment": build_environment(),
         "warnings": warnings,
@@ -970,6 +1011,7 @@ def build_payload(args: argparse.Namespace) -> Dict[str, Any]:
         },
     }
     if execute:
+        payload["attempt_id"] = attempt_id
         evidence_path = _write_evidence(root, log_dir, payload, args, started_at)
         payload["test_evidence_ref"] = evidence_path
         payload["evidence_refs"].append({"path": evidence_path, "kind": "test_evidence"})
@@ -1037,7 +1079,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     write_output(payload, args.format, args.output)
     if payload["status"] == "blocked":
         return 20
-    return 10 if payload["status"] == "needs_ai" else 0
+    return 10 if payload["status"] in {"needs_ai", "not_run"} else 0
 
 
 if __name__ == "__main__":

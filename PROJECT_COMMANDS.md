@@ -38,9 +38,9 @@
 - `#发布全部`：按默认环境和选定部署目标检查全部候选，只发布相对各组件上次成功提交有变化的部分；支持 `#发布全部 到 <env>`。多目标须明确选择。
 - `#发布：发布 <app_key>`
 - `#发布：发布 <app_key> 到 <env>`
-- `#发布测试`：本地调试 / `local_debug`，通常基于本地环境完成目标组件环境安装、程序部署或启动，并提供可访问调试地址；未指定组件时先按 `environments.test.remote_server.default_release_components` 取候选范围，再按发布版本状态和组件路径差异筛选发布名单；允许当前工作区未提交改动参与测试发布，并记录 dirty snapshot
-- `#发布上线`：发布到 `remote_staging_server`，仍属于测试，是在线上服务器完成目标组件环境安装、编译后程序部署并提供线上可访问地址的程序包部署测试；未指定组件时先按 `environments.staging.remote_server.default_release_components` 取候选范围，再按发布版本状态和组件路径差异筛选发布名单；允许当前工作区未提交改动参与测试发布，并记录 dirty snapshot
-- `#发布生产` / `#发布生成`：发布到 `remote_production_server`；未指定组件时先按 `environments.production.remote_server.default_release_components` 取候选范围，再按发布版本状态和组件路径差异筛选发布名单；执行前必须确认本地候选 commit 等于发布来源远端分支且工作区干净；涉及生产环境安装、生产服务器部署或生产版本上线必须人工审计
+- `#发布测试`：本地调试 / `local_debug`，通常基于本地环境完成目标组件环境安装、程序部署或启动，并提供可访问调试地址；未指定组件时先按 唯一选定目标的 `component_refs` 取候选范围，再按发布版本状态和组件路径差异筛选发布名单；允许当前工作区未提交改动参与测试发布，并记录 dirty snapshot
+- `#发布上线`：发布到 `remote_staging_server`，仍属于测试，是在线上服务器完成目标组件环境安装、编译后程序部署并提供线上可访问地址的程序包部署测试；未指定组件时先按 唯一选定目标的 `component_refs` 取候选范围，再按发布版本状态和组件路径差异筛选发布名单；允许当前工作区未提交改动参与测试发布，并记录 dirty snapshot
+- `#发布生产` / `#发布生成`：发布到 `remote_production_server`；未指定组件时先按 唯一选定目标的 `component_refs` 取候选范围，再按发布版本状态和组件路径差异筛选发布名单；执行前必须确认本地候选 commit 等于发布来源远端分支且工作区干净；涉及生产环境安装、生产服务器部署或生产版本上线必须人工审计
 - `#安装开发环境`：先确认本机现有运行时、数据库、端口和项目启动入口，再展示复用/安装方案；确认后安装或开启本地开发/测试入口，并把启动命令增量合并到根 `package.json` scripts；验收目标是 `npm run dev` 能启动或刷新本地调试环境，并输出 `127.0.0.1` 与局域网访问链接（可参考 MAW 主仓转发到 `local:dev`）；`安装本地环境`、`修复本地环境` 等同该口径
 - `#安装线上环境`：先确认 staging/remote_staging_server 现状、工作目录、数据库、备份和回滚，再展示线上环境安装方案，确认后执行
 - `#安装生产环境`：先确认 production/remote_production_server、审批、备份、回滚和停机影响，再展示生产安装方案，确认后执行
@@ -323,7 +323,7 @@
 ```
 
 ```text
-#模版升级：在派生项目中计算当前模板落后源模板多少提交，生成当前会话执行提示词并执行
+#模版升级：在派生项目中只读核对来源、基线、能力采用及目标差异，获准实施后按通用计划升级
 ```
 
 ```text
@@ -372,7 +372,7 @@
 | `#跑任务包` | `#T007/执行` | 执行任务提示词工程、继续任务提示词工程、纯文本任务包、Markdown 任务包、远程任务包 zip、分享页任务包、文件存储任务包 | 读取已有任务包；外部 AI 纯文本 Markdown 先落成任务包文件和独占 `SESSION_STATE.md` 再执行；本机 zip、远程 zip 直链或分享页 URL 先临时下载、解压、校验并导入，再从 `SESSION_STATE.md` 恢复执行 | `docs/ai-instructions/instructions/create-task-prompt-project.md` |
 | `#避免重复踩坑` | `#T008` | 避免重复踩坑、查历史经验、这个坑以后别再踩 | 先查 `experience-index.md`，按命中经验修正执行路径 | `docs/ai-instructions/instructions/avoid-repeat-pitfalls.md` |
 | `#项目升级` | `#T023` | 模板派生项目升级、升级到最新模板、同步模板新特性、取舍矩阵 | 先解析源模板来源、盘点目标项目事实，再按取舍矩阵增量同步模板能力 | `docs/ai-instructions/instructions/project-upgrade-strategy.md` |
-| `#模版升级` | `#T024/#T026` | 模板升级资产、派生项目模板升级、模板漂移升级、当前模板落后多少提交、applied_version、source_channel、受控内部来源、public_seed | 在源模板仓库中生成升级资产；在派生项目中先识别 Seed 来源通道，再运行模板漂移计划，计算落后源模板提交数，生成当前会话执行提示词并执行 | `docs/ai-instructions/instructions/template-upgrade-strategy.md` / `docs/ai-instructions/instructions/derived-template-drift-upgrade.md` |
+| `#模版升级` | `#T024/#T026` | 模板升级资产、派生项目模板升级、模板漂移升级、当前模板落后多少提交、applied_version、source_channel、受控内部来源、public_seed | 在源模板仓库中生成升级资产；在派生项目中先识别 Seed 来源通道，再只读计算模板漂移，获准后按通用计划增量合并 | `docs/ai-instructions/instructions/template-upgrade-strategy.md` / `docs/ai-instructions/instructions/derived-template-drift-upgrade.md` |
 | `#种子仓库升级` | `#T027` | 种子仓库升级、模板仓库升级建议、回流种子仓库、反向升级种子仓库、能力回流、建议更新模板仓库 | 在派生项目中记录可回流种子仓库的候选能力，按 S0-S4 分级，并生成 `prompts/codex/seed-repository-upgrade-prompts/` 下的反向回流提示词；在种子仓库中按提示词评估、接纳/拒绝/补证据、增量实现并生成必要升级资产 | `docs/ai-instructions/instructions/seed-repository-upgrade.md` |
 | `#模板化` | `#T009/改造` | 改造成模板仓库、接入 MAW 模板、模板化改造 | 把任意既有项目增量接入 MAW 模板规范 | `docs/ai-instructions/instructions/use-builtin-template-task-packs.md` |
 | `#模块` | `#T010` | 生成 modules、拆分模块、模块树、模块拆细、模块太大、AI 模块上下文、ai-context、ai_doc | 先生成模块树和 group/leaf 判定，再创建叶子模块档案；复杂模块可按需补 `ai-context.md`，不批量复制 `_ai` 副本 | `docs/ai-instructions/instructions/split-module-tree.md` |
@@ -381,10 +381,10 @@
 | `#项目审计` | `#T037/项目审计` | 项目审计、验收目标审计、实现程度审计、评审报告路径、项目审计: | 读取指定项目评审报告，按验收目标审计实现程度、证据强度、docs 与实现一致性、缺口和后续推进建议，输出同轮审计报告 | `docs/ai-instructions/instructions/project-review-audit.md` |
 | `#项目健康` | `#T038` | 项目健康、健康上下文、记录项目健康问题、记录这个缺口、审计项目健康、生成健康关注建议、把缺口变成调研问题、.maw/health | 维护 `.maw/health/` 项目健康上下文，记录健康问题、需求事实、决策、普通健康待办、审计缺口、调研摘要和验收缺口，并为 Mawflow 主项目导入和 AI 健康关注预留结构 | `docs/ai-instructions/instructions/project-health-context.md` |
 | `#模板特性提示词` | `#T011` | 生成模板新特性升级提示词、生成轻量升级提示词、把这条变动生成升级提示词 | 在源模板仓库中为单项模板能力生成可复制到派生项目的轻量升级提示词 | `docs/ai-instructions/instructions/generate-template-feature-upgrade-prompt.md` |
-| `#模板升级` | `#T024/#T026` | 模板升级资产、派生项目模板升级、模板漂移升级、source_channel | 在源模板仓库中生成升级资产；在派生项目中先识别 Seed 来源通道，再计算模板漂移并当前会话执行升级 | `docs/ai-instructions/instructions/template-upgrade-strategy.md` / `docs/ai-instructions/instructions/derived-template-drift-upgrade.md` |
+| `#模板升级` | `#T024/#T026` | 模板升级资产、派生项目模板升级、模板漂移升级、source_channel | 在源模板仓库中生成升级资产；在派生项目中先识别 Seed 来源通道，再只读计算模板漂移，获准后按通用计划增量合并 | `docs/ai-instructions/instructions/template-upgrade-strategy.md` / `docs/ai-instructions/instructions/derived-template-drift-upgrade.md` |
 | `#交接任务` | `#T012` | ChatGPT 生成 AI 任务、外部 AI 任务交接、方案转任务 Markdown | 按通用协议整理目标、范围、禁止项、事实、验证和交付状态；接收方工具与任务包形式服从目标项目规则 | `docs/ai-instructions/instructions/external-ai-task-handoff.md` |
 | `#提主` | `#T013` | 合并dev到main、dev 合并 main、合并主分支、内部提主合并、同步 main 镜像、多镜像仓库 | 把项目内部源分支合并到主分支，推送 `origin/main`，并按 `repository_mirrors.auto_sync_after_project_push`、`default_targets` 和目标级开关同步一个或多个仓库级镜像 | `docs/ai-instructions/instructions/dev-to-main-merge.md` |
-| `#发布` | `#T014` | 发布组件、更新发布、立即发布生效、执行SQL、上线、部署、FTP 部署、覆盖部署、发布测试、发布上线、发布生产、发布生成、发布版本状态、发布名单、本地代码最新 | 发布指定 app_key；未写环境时使用配置默认环境，也可指定 test、staging、production 或项目自定义环境；中文口令中，`发布测试` 是本地调试版本并需给可访问调试地址，`发布上线` 部署编译包到 `remote_staging_server` 且仍属于测试，需要给线上可访问地址，两者都允许当前工作区未提交改动参与测试发布并记录 dirty snapshot；`发布生产` 部署到 `remote_production_server`，生产环境安装/生产版本上线必须人工审计，且执行前必须确认本地候选 commit 等于发布来源远端分支、工作区干净；`发布生成` 兼容为生产发布；未写组件时读取对应 `remote_server.default_release_components` 并用 `artifacts/release-state/<env>/<app_key>.json` 的 commit 记录按组件路径差异筛选发布名单；配置 FTP/FTPS 覆盖部署时先运行 `deploy-via-ftp.py` 计划，确认后才 `--execute` | `docs/ai-instructions/instructions/release-component.md` |
+| `#发布` | `#T014` | 发布组件、更新发布、立即发布生效、执行SQL、上线、部署、FTP 部署、覆盖部署、发布测试、发布上线、发布生产、发布生成、发布版本状态、发布名单、本地代码最新 | 发布指定 app_key；未写环境时使用配置默认环境，也可指定 test、staging、production 或项目自定义环境；中文口令中，`发布测试` 是本地调试版本并需给可访问调试地址，`发布上线` 部署编译包到 `remote_staging_server` 且仍属于测试，需要给线上可访问地址，两者都允许当前工作区未提交改动参与测试发布并记录 dirty snapshot；`发布生产` 部署到 `remote_production_server`，生产环境安装/生产版本上线必须人工审计，且执行前必须确认本地候选 commit 等于发布来源远端分支、工作区干净；`发布生成` 兼容为生产发布；未写组件时读取已选目标的 `component_refs` 并用 `artifacts/release-state/<env>/<deployment_target_key>/<app_key>.json` 的 commit 记录按组件路径差异筛选发布名单；FTP/FTPS 使用项目提供的工具先计划再审批执行 | `docs/ai-instructions/instructions/release-component.md` |
 | `#发布公开镜像` | `#T039` | 发布公开镜像、发布开源镜像、发布镜像、公开发布镜像、私有仓发布到公开仓、开发完成一个版本后发布到公开仓 | 把私有开发仓库中已定版的版本人工发布到公开仓；先运行 `publish-repository-mirror.sh plan`，通过版本、tag、开源和脱敏闸门后才 `publish --execute`；支持同历史发布和脱敏导出发布 | `docs/ai-instructions/instructions/publish-repository-mirror.md` |
 | `#安装环境` | `#T035` | 安装环境、安装开发环境、安装本地环境、修复本地环境、安装线上环境、安装生产环境、配置开发环境、配置线上环境、配置生产环境、本地开发环境、本地测试环境 | 安装或开启开发/线上/生产环境前，先做只读环境确认，展示哪些复用本机现有、哪些用 Docker、哪些需本机或远端安装、哪些高风险动作需确认；安装本地环境和修复本地环境等同安装开发环境；确认后执行安装、启动、健康检查，把本地测试启动命令落到根 `package.json` scripts，默认实现 `npm run dev` 并输出本机与局域网调试地址，可转发到 `local:dev`，用 `scripts:sync:check` 保持可单独运行脚本入口完整，在收口提供测试入口 | `docs/ai-instructions/instructions/install-environment.md` |
 | `#客户仓库同步` | `#T015` | 客户仓库同步、external_mapped、分支流向、客户分支角色、客户单分支 | 总览 `INTERNAL_DEV`、`INTERNAL_RELEASE`、`CUSTOMER_BASE`、`CUSTOMER_DELIVERY`、`CUSTOMER_INTEGRATION` 和单分支模式 | `docs/ai-instructions/instructions/customer-repository-branch-flow.md` |
@@ -439,10 +439,10 @@ bash ops/scripts/export-code-only.sh --mode customer --zip --dry-run
 - 人类速记优先使用 `#关键字`；需要完全精确或同一关键词可能命中多条指令时，模板指令用 `#T001`，业务项目指令用 `#P001`。
 - AI 判断存在歧义时，必须先向用户确认要执行哪条指令。
 - 用户习惯用语、别称或项目内叫法一旦确认含义，后续收口主展示优先沿用用户口径；如果仍有歧义，先问清楚再执行或沉淀。
-- `#模板升级/#模版升级` 未指定 commit 时，不以“有没有 commit”决定源仓库或派生仓库；先按当前仓库角色路由。源模板仓库走 `TINST-024` 生成迁移说明、提示词或任务包；派生项目走 `TINST-026`，用 `.maw/template-source.yaml` 的 `template_source.version`（其它派生项目默认 `latest_verified_stable`，主仓冻结注册绑定目录的已提交 commit）解析目标模板 commit，再和 `applied_version` 比较并执行。
+- `#模板升级/#模版升级` 未指定 commit 时先按当前仓库角色路由。源模板仓库走 `TINST-024` 生成迁移说明或用户选择的资产。派生项目走 `TINST-026`，只读核对 `template_source.applied_version`、目标和分项采用。仅身份通过核验的平台主仓可使用注册绑定的固定提交，其它项目使用公共稳定发行与同版本 Kit。
 - “种子仓库”和“模板仓库”统一指 `maw-project-template`。派生项目开发过程中发现适合回流到种子仓库的优化或新增能力时，使用 `#种子仓库升级`：先记录到 `docs/seed-repository-upgrade-candidates.md`，再按 S0-S4 分级，并把可落库提示词写入 `prompts/codex/seed-repository-upgrade-prompts/`；该流程只做增项和兼容增强，不覆盖历史派生项目事实。
-- 执行“模板派生项目升级”或“任意项目模板化改造”时，使用 `GETTING_STARTED.md` 中的完整 Codex 提示词，必须带源模板来源和版本；本机路径只作为当次输入或 `.local` 配置，不写入长期文档。
-- 在源模板仓库里，想把某个新特性同步给派生项目时说 `#模板升级/#模版升级`，AI 会生成迁移说明、提示词或任务包。在派生项目里，同样的触发词用于按 `template_source.applied_version` 计算落后源模板多少提交，生成当前会话执行提示词并执行。种子仓库默认组件为空，已有项目中的任何 app_key 都必须按项目事实保护。
+- 模板派生项目升级或首次接入时按 `GETTING_STARTED.md` 核对来源、范围和版本。按需使用明确选定的任务包，禁止自动读取提示词或借本机路径改变取源权限。
+- 派生项目在授权实施后才按通用计划增量合并。遇到来源冲突或基线缺失时保留现场和原有基线。种子仓库默认组件为空，已有项目的 app_key 必须按项目事实保护。
 - 已经在 ChatGPT 或其它外部 AI 中讨论完方案时，优先按 `CHATGPT_TO_AI.md` 或 `#交接任务` 生成可下载、可复制 Markdown；接收方 AI 再按目标项目规则决定是否建立任务包。只有明确要求 zip 时才生成压缩包。
 - `#跑任务包` 可以接收仓库内任务包目录、外部 AI 纯文本 Markdown、本机任务包 zip、远程 zip 直链，或包含下载方式的分享页 URL。纯文本 Markdown 先落任务包文件再执行；远程分享页会先按 TINST-007 下载到临时工作区、解压和校验，通过后再导入 `prompts/codex/task-packs/`；可道云/Kodbox 等分享页按分享页处理，提取码或访问密码只用于当次会话，不写入可提交文件。
 - 需要理解模板整体设计时，使用 `#模板设计` 查看用户版完整设计；需要审查 AI 执行协议、升级策略、模块发现、`.local`、项目记忆、中文收口、code-only 交付或交付文档事实稿规则时，使用 `#AI设计`。
@@ -453,7 +453,7 @@ bash ops/scripts/export-code-only.sh --mode customer --zip --dry-run
 - 客户仓库 `external_mapped` 流程按方向选择 `#客入`、`#客主`、`#客出`、`#客户合主`；它不是 `component_mirrors` 或 `repository_mirrors` 镜像同步。
 - 客户仓很大时，可先在本机 clone 客户仓，再通过 `.maw/repositories.local.yaml`、`.local/.maw/repositories.yaml` 的 `external_mapped.components.<component>.external.local_repository_path` 或命令参数 `--local-repository-path` 使用；真实本机路径不要写进共享配置。
 - 测试/正式等多套客户仓分支配置可拆到 `.maw/repositories.d/*.yaml`，顶层 `enabled: false/true` 控制是否参与合并；同一时间只启用一套会覆盖相同 `sync.branch_roles` 的片段。
-- 最终说明中如果本轮修改了某组件且“需要发布才会生效，当前未发布/未验证”，必须从 `.maw/releases.yaml`、`.maw/environments.yaml` 和 `code/<app_key>/.maw.component.yaml` 读取发布配置，同时给出可复制的默认发布指令和指定环境发布指令；多个组件需要发布时按 app_key 分别列出，用户可以复制其中一条或多条选择部分发布。用户说 `发布测试`、`发布上线`、`发布生产` 或 `发布生成` 且未指定组件时，先按对应 `remote_server.default_release_components` 取得候选范围，再按发布版本状态和组件路径差异计算实际发布名单。发布测试收口给本地调试地址；发布上线收口给线上可访问地址并说明它仍属测试；两者如使用未提交改动，必须写明 dirty snapshot；发布生产收口写明人工审计状态，且执行前必须确认本地候选 commit 等于发布来源远端分支、工作区干净。收口末尾必须询问是否“确认发布全部”，用户回复“确认发布全部/确认/是”则按 `#发布` 执行全部待发布组件。
+- 本轮修改涉及待发布组件时，按 `#T014` 核对环境、目标和已登记组件。提供已核实的可执行指令，多个 app_key 可按需选择部分发布。记录测试 dirty snapshot、线上测试地址和生产审批要求。确认只适用于已说明且未变化的计划，不从只读审计或普通答复推定发布权限。
 - 最终说明中必须判断本地开发/测试入口是否需要更新。项目已配置本地环境时，修改后应实时刷新或开启本地开发调试入口，并给出 URL、健康检查、关键页面/API 或测试命令；本机未配置好环境时，说明缺失项并给出 `#安装开发环境`。安装开发/线上/生产环境时，统一先环境确认，再展示方案和风险，确认后执行。
 - 新增或调整 `docs/ai-instructions/instructions/**` 中的项目指令时，必须同步维护本文件中的快捷调用、触发关键词、概要和调用示例。
 - 涉及项目路径时，在可提交文档中使用项目根相对路径。

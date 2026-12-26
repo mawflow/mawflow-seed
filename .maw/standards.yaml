@@ -1,5 +1,5 @@
 schema: mawflow.standards_catalog.v1
-catalog_version: 1.1.0
+catalog_version: 1.2.0
 authority_policy: catalog_references_only_no_parallel_rule_body
 phases:
 - key: initiation
@@ -49,9 +49,9 @@ rules:
   deliverables:
   - source_route_receipt
   validation:
-  - 核验仓库身份、绑定或公共稳定版
+  - 区分取源角色、目标、完整采用、增量采用和实际 Kit 版本
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
   applicability:
@@ -71,9 +71,9 @@ rules:
   deliverables:
   - authorization_scope
   validation:
-  - 核对原授权及精确范围
+  - 核对阶段、任务动作、读写范围和目标环境，预览不授权执行
   enforcement: manual
-  version: 1.0.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
 - key: std.ownership
@@ -90,9 +90,9 @@ rules:
   deliverables:
   - owner_and_gap_reference
   validation:
-  - 核对路径/API/表归属
+  - 核对路径、接口、数据表和可交付目录的维护方或共享承载方
   enforcement: manual
-  version: 1.0.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
 - key: std.evidence
@@ -109,9 +109,9 @@ rules:
   deliverables:
   - scoped_evidence
   validation:
-  - validate-task核验声明与证据哈希
+  - 核对任务、执行轮次、候选和证据有效性，单列套件登记、执行回执和人工确认
   enforcement: script
-  version: 1.0.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
 - key: std.rule-lifecycle
@@ -128,9 +128,9 @@ rules:
   deliverables:
   - confirmed_revision_reference
   validation:
-  - 核对权威、替代关系和生效范围
+  - 核对唯一规则、权威正文、版本、冲突处理及回退范围
   enforcement: manual
-  version: 1.0.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
 - key: std.project-adoption
@@ -147,9 +147,9 @@ rules:
   deliverables:
   - adoption_matrix
   validation:
-  - 核对适用条件、取舍及实际接入状态
+  - 按规则标识核对新增、冗余、过期、未接入和项目取舍
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
   applicability:
@@ -188,21 +188,23 @@ rules:
   - deployment
   task_classes: *id002
   task_kinds: *id003
-  trigger: 新增组件、环境或部署目标
+  trigger: 新增组件、环境、目标或执行部署
   authority: docs/standards/01-initiation.md
   owner: project-owner
   requirement: conditional
   deliverables:
   - component_environment_requirements
   validation:
-  - 核对声明、本机绑定和凭证需求
+  - 核对环境、配置、目标、设备绑定与凭证需求
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
   applicability:
     any_facts:
     - project_setup
+  always_for_kinds:
+  - deploy
 - key: std.requirements
   title: 需求与验收目标
   category: stage
@@ -237,21 +239,22 @@ rules:
   - delivery
   task_classes: *id002
   task_kinds: *id003
-  trigger: 页面/API/表/状态归属变化
+  trigger: 页面、API、表、状态归属变化或新增可交付目录
   authority: docs/standards/02-design.md
   owner: project-owner
   requirement: conditional
   deliverables:
   - module_dossier_decision
   validation:
-  - 模块地图与源码事实核验
+  - 核对维护责任、源码与验证入口
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
   applicability:
     any_facts:
     - public_contract
+    - ownership_change
 - key: std.technical-map
   title: 技术地图与公共复用
   category: stage
@@ -261,16 +264,16 @@ rules:
   - development
   task_classes: *id002
   task_kinds: *id003
-  trigger: 开发新能力或接口
+  trigger: 变更新旧能力或接口
   authority: docs/standards/02-design.md
   owner: project-owner
   requirement: conditional
   deliverables:
   - capability_and_dependency_refs
   validation:
-  - 检索已实现能力与项目信号
+  - 核对已有实现、现有调用方、统一入口及受影响路径
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
   applicability:
@@ -282,6 +285,7 @@ rules:
   primary_phase: design
   applies_to_phases:
   - design
+  - development
   - testing
   - deployment
   - delivery
@@ -294,9 +298,9 @@ rules:
   deliverables:
   - contract_and_integration_evidence
   validation:
-  - 真实契约/目标联调与缺口回执
+  - 核对版本、真实联调、断网行为、可选依赖与撤权限制
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
   applicability:
@@ -318,9 +322,9 @@ rules:
   deliverables:
   - implementation_and_focused_tests
   validation:
-  - 项目实际编码/接口规范及定向测试
+  - 保持兼容并回归至少一条受影响的既有调用，首次新增说明无旧调用
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
   applicability:
@@ -335,7 +339,7 @@ rules:
   task_classes: *id002
   task_kinds:
   - modify
-  trigger: 多个写入者或任务分支集成
+  trigger: 多写入者、长期分支或跨仓集成
   authority: docs/standards/03-development.md
   owner: project-owner
   requirement: conditional
@@ -344,12 +348,12 @@ rules:
   validation:
   - 核对独立工作树、租约及集成输入
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
   applicability:
     any_facts:
-    - source_change
+    - collaboration
 - key: std.resources
   title: 设备预算与制品复用
   category: resource
@@ -394,9 +398,9 @@ rules:
   deliverables:
   - scoped_test_plan
   validation:
-  - 核对授权、变更风险、选中与跳过原因
+  - 核对授权、变更风险、选中与跳过原因，权限变化须核对正常和拒绝路径
   enforcement: manual
-  version: 1.0.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
 - key: std.test-registration
@@ -418,34 +422,35 @@ rules:
   deliverables:
   - registered_suites_and_evidence
   validation:
-  - 空套件不得passed；validate-task核验
+  - 校验套件登记和实际执行回执，未执行不计通过
   enforcement: script
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
 - key: std.real-journeys
-  title: 真实角色与页面旅程
+  title: 真实角色与业务旅程
   category: stage
   primary_phase: testing
   applies_to_phases:
   - testing
   task_classes: *id002
   task_kinds: *id003
-  trigger: 页面、权限和业务流程变化
+  trigger: 浏览器场景或真实角色、权限及业务流程验证
   authority: docs/standards/04-testing.md
   owner: project-owner
   requirement: conditional
   deliverables:
   - role_journey_evidence
   validation:
-  - 有数据动作、刷新、拒绝、项目视口回读
+  - 验证角色正常与拒绝路径，涉及页面时核对带数据交互、刷新及视口
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
   applicability:
     any_facts:
     - browser
+    - role_journey
 - key: std.deployment
   title: 部署方案与冻结制品
   category: stage
@@ -462,9 +467,9 @@ rules:
   deliverables:
   - deployment_plan_and_receipt
   validation:
-  - 核对实际目标/版本/哈希与健康
+  - 核对唯一启用目标、环境、冻结制品、原版本指针及健康回读
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
 - key: std.database
@@ -472,20 +477,23 @@ rules:
   category: stage
   primary_phase: deployment
   applies_to_phases:
+  - design
+  - development
+  - testing
   - deployment
   - delivery
   task_classes: *id002
   task_kinds: *id003
-  trigger: 涉及目标结构、配置或数据写入
+  trigger: 涉及目标结构、配置或数据变更
   authority: docs/standards/05-deployment.md
   owner: project-owner
   requirement: conditional
   deliverables:
   - diagnosis_review_execution_readback
   validation:
-  - 目标身份/数据保护/旧值/回读与应用复诊
+  - 设计与开发先标注影响，执行前核身份、保护及备份，执行后复诊
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
   applicability:
@@ -502,18 +510,21 @@ rules:
   - delivery
   task_classes: *id002
   task_kinds: *id003
-  trigger: 失败、输入变化或继续未完步骤
+  trigger: 中断、部分成功、输入变化或高风险切换
   authority: docs/standards/05-deployment.md
   owner: project-owner
   requirement: conditional
   deliverables:
   - resume_and_recovery_reference
   validation:
-  - 复核有效输入、仅重验受影响部分
+  - 先核对已生效步骤和恢复点，仅重验受影响部分
   enforcement: manual
-  version: 1.0.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
+  applicability:
+    any_facts:
+    - recovery
 - key: std.update-notes
   title: 更新文档与冻结快照
   category: stage
@@ -527,18 +538,21 @@ rules:
   - modify
   - deploy
   - deliver
-  trigger: 用户可见变化、部署或交付收尾
+  trigger: 实际用户可见变化
   authority: docs/standards/06-delivery.md
   owner: project-owner
   requirement: conditional
   deliverables:
   - update_note_and_batch_snapshot
   validation:
-  - 实际变化和原发布/交付回执对应
+  - 内部调整不编造动态，发布或交付以实际回执冻结批次
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
+  applicability:
+    any_facts:
+    - user_visible_change
 - key: std.customer-candidate
   title: 客户真实候选验证
   category: stage
@@ -551,7 +565,7 @@ rules:
   - formal_delivery
   task_kinds:
   - deliver
-  trigger: 对客户代码或制品交付
+  trigger: 客户代码、制品或约定目标候选交付
   authority: docs/standards/06-delivery.md
   owner: project-owner
   requirement: conditional
@@ -560,9 +574,12 @@ rules:
   validation:
   - 真实目标公共API/依赖与范围核验
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
+  applicability:
+    any_facts:
+    - customer_candidate
 - key: std.handoff
   title: 文档审计与责任移交
   category: stage
@@ -579,9 +596,9 @@ rules:
   deliverables:
   - handoff_and_remaining_owners
   validation:
-  - 引用闭包、权限、未验证项与真人签收独立
+  - 核对接收范围、输入版本、责任人、未验项及下一步，内部接续不外发
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
 - key: std.libraries
@@ -613,7 +630,7 @@ rules:
   applies_to_phases: *id001
   task_classes: *id002
   task_kinds: *id003
-  trigger: 产生跨项目可复用经验
+  trigger: 发现新的跨项目经验
   authority: docs/standards/knowledge-resources.md
   owner: project-owner
   requirement: conditional
@@ -622,12 +639,12 @@ rules:
   validation:
   - 补证据、脱敏、审核及共享范围确认
   enforcement: manual
-  version: 1.1.0
+  version: 1.2.0
   exception_policy: 沿用已确认精确例外；变化记录依据、范围、责任和有效期，不能由工具授予。
   reuse_policy: 输入版本、环境、范围和证据仍有效时复用；变化只重验受影响部分。
   applicability:
     any_facts:
-    - knowledge_reuse
+    - experience_created
 - key: std.task-lifecycle
   title: 任务生命周期与资源收尾
   category: common

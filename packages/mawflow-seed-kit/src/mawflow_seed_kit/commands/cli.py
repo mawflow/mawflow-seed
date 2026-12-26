@@ -115,10 +115,11 @@ def build_parser(*, prog: str = "mawflow") -> argparse.ArgumentParser:
     agent_doctor.add_argument("--root", default=".")
     agent_context = project_sub.add_parser("context", help="Export bounded shared project context for local or web Agents.")
     agent_context.add_argument("--root", default=".")
-    agent_context.add_argument("--agent", default="")
+    agent_context.add_argument("--agent", default="", help="显式身份 workbuddy（桌面）、workbuddy_cli（codebuddy / cbc）等，未知身份使用通用入口")
     agent_context.add_argument("--module", default="")
     agent_context.add_argument("--task-kind", choices=["development", "review", "delivery", "governance"], default="development")
     agent_context.add_argument("--max-chars", type=int, default=12000)
+    agent_context.add_argument("--workbuddy-preview", action="store_true", help="只预览可选原生入口和四个命令，不写文件")
     agent_context.add_argument("--format", choices=["json", "markdown"], default="json")
     from .governance import configure as configure_governance
     configure_governance(project_sub.add_parser("governance", help="Read, discuss and confirm versioned project answers and deliverables."))
@@ -323,6 +324,7 @@ def build_parser(*, prog: str = "mawflow") -> argparse.ArgumentParser:
     verify.add_argument("--confirm", default="")
     verify.add_argument("--task-key", default="")
     verify.add_argument("--task-version", default="")
+    verify.add_argument("--run-ref", default="")
     return parser
 
 
@@ -526,7 +528,7 @@ def main(argv: list[str] | None = None, *, authorize_upgrade: Callable[[], objec
             from .verification import verify_project
             try:
                 result = verify_project(args.root, execute=args.execute, confirmation=args.confirm,
-                    component=args.component, suite=args.suite, task_key=args.task_key, task_version=args.task_version)
+                    component=args.component, suite=args.suite, task_key=args.task_key, task_version=args.task_version, run_ref=args.run_ref)
                 _json_print(result)
                 return 0 if result["status"] in {"planned", "success"} else 1
             except (OSError, ValueError) as exc:
@@ -661,6 +663,10 @@ def main(argv: list[str] | None = None, *, authorize_upgrade: Callable[[], objec
                     result = inspect_agent_readiness(args.root)
                     _json_print(result)
                     return 0 if result["status"] == "ready" else 1
+                if args.workbuddy_preview:
+                    from mawflow_seed_kit.agent_context import workbuddy_preview
+                    _json_print(workbuddy_preview(args.root, native=True, commands=True))
+                    return 0
                 result = export_agent_context(args.root, module_key=args.module, agent_name=args.agent, task_kind=args.task_kind, max_chars=args.max_chars)
                 if args.format == "markdown":
                     print(render_agent_context(result))

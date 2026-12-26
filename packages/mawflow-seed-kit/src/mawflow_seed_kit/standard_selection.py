@@ -4,7 +4,17 @@ from __future__ import annotations
 from typing import Any
 
 FACTS = {"source_change", "project_setup", "requirements_change", "public_contract",
-         "external_dependency", "browser", "database", "resources", "knowledge_reuse"}
+         "external_dependency", "browser", "database", "resources", "knowledge_reuse",
+         "ownership_change", "collaboration", "role_journey", "recovery",
+         "user_visible_change", "customer_candidate", "experience_created"}
+
+
+def phase_issues(phase: str, task_kind: str) -> list[str]:
+    """Deploy and deliver claims belong to separate execution phases."""
+    if ((task_kind == "deploy" and phase != "deployment")
+            or (task_kind == "deliver" and phase != "delivery")):
+        return ["operation_phase_mismatch"]
+    return []
 
 
 def validate_applicability(value: Any) -> bool:
@@ -34,7 +44,10 @@ def select_rules(rules: list[dict], phase: str, task_class: str, task_kind: str,
                 or task_class not in rule["task_classes"] or task_kind not in rule["task_kinds"]):
             excluded.append({"key": rule["key"], "reason": "outside_phase_class_or_kind"})
             continue
-        condition = rule.get("applicability", {})
+        # A deployment always depends on its target configuration, even for
+        # an established project that is not changing component declarations.
+        mandatory = task_kind in rule.get("always_for_kinds", [])
+        condition = {} if mandatory else rule.get("applicability", {})
         outcomes: list[bool | None] = []
         missing: set[str] = set()
         for operator, names in condition.items():

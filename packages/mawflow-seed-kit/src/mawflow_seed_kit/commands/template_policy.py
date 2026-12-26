@@ -128,8 +128,15 @@ def resolve_main_source(root: Path, source: dict, *, target_version: str = "", s
             raise PolicyBlocked("source_policy_violation", "本机覆盖必须与 Seed 代码源绑定指向同一目录。", channel="internal_seed")
     try:
         repo, _ = _validate_external_directory(directory, repository_url=declaration["repository_url"], project_root=root)
-        if require_clean and _git(repo, "status", "--porcelain"):
-            raise PolicyBlocked("seed_source_dirty", "Seed 工作副本存在未提交改动；先提交并验证候选，升级只读取固定 commit。", channel="internal_seed")
+        checkout = {
+            "head": _git(repo, "rev-parse", "--verify", "HEAD^{commit}"),
+            "branch": _git(repo, "branch", "--show-current"),
+            "registered_branch": str(declaration.get("default_branch") or ""),
+            "dirty": bool(_git(repo, "--no-optional-locks", "status", "--porcelain")),
+        }
+        if require_clean and checkout["dirty"]:
+            raise PolicyBlocked("seed_source_dirty", "Seed 工作副本存在未提交改动，保留现场并停止升级。",
+                                channel="internal_seed", evidence={"source_binding": checkout})
         role = _yaml(repo / ".maw-template/template.yaml").get("template", {}).get("repository_role")
         if role != "maw_project_seed_repository":
             raise ValueError("seed_repository_role_mismatch")
@@ -138,7 +145,8 @@ def resolve_main_source(root: Path, source: dict, *, target_version: str = "", s
             raise
         raise PolicyBlocked("seed_source_invalid", "Seed 目录缺失、未被外层 Git 忽略或仓库身份不匹配。", channel="internal_seed") from exc
     return {"repo": repo, "source_channel": "internal_seed", "source_kind": "registered_git_directory",
-            "git_url": declaration["repository_url"], "target_version": target_version or str(source.get("version") or "HEAD")}
+            "git_url": declaration["repository_url"], "target_version": target_version or str(source.get("version") or "HEAD"),
+            "source_binding": checkout}
 
 
 def _read_url(url: str) -> bytes:
