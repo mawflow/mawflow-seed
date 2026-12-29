@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MAWflow Git delivery policy v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "grants"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "project_key": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,159}$"},
+    "grants": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/grant"}}
+  },
+  "if": {"properties": {"grants": {"minItems": 1}}},
+  "then": {"required": ["project_key"]},
+  "$defs": {
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository_ref", "remote", "target_ref", "destination_hash"],
+      "properties": {
+        "repository_ref": {"type": "string", "pattern": "^(project|mawsource://code-source/[a-z0-9][a-z0-9._-]{0,159})$"},
+        "remote": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"},
+        "target_ref": {"type": "string", "pattern": "^refs/heads/[A-Za-z0-9._/-]+$", "maxLength": 255},
+        "destination_hash": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"}
+      }
+    },
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "duration", "actions", "repositories", "confirmation_ref", "source_hash"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,115}$"},
+        "duration": {"enum": ["task", "until_revoked"]},
+        "task_ref": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$"},
+        "actions": {
+          "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true,
+          "items": {"enum": ["commit", "integrate", "push_fast_forward"]}
+        },
+        "repositories": {
+          "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/target"}
+        },
+        "confirmation_ref": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,119}#[a-z0-9][a-z0-9._-]{0,119}$"},
+        "source_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      },
+      "if": {"properties": {"duration": {"const": "task"}}},
+      "then": {"required": ["task_ref"]},
+      "else": {"not": {"required": ["task_ref"]}}
+    }
+  }
+}

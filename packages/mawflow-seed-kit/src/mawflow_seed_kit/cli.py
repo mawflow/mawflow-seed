@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "standards":
         from .standards import main as standards_main
         return standards_main(argv[1:])
-    if argv and argv[0] in {"project", "component", "capabilities"}:
+    if argv and argv[0] in {"project", "component", "capabilities", "--read-only"}:
         from .commands.cli import main as project_main
         return project_main(argv, prog="mawflow-seed-kit")
     args = _parser().parse_args(argv)

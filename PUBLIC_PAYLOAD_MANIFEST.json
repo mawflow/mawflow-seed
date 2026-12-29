@@ -1,10 +1,10 @@
 {
   "schema": "mawflow.seed_public_payload.v2",
-  "seed_version": "2.19.1",
+  "seed_version": "2.19.2",
   "contract_version": 2,
-  "contract_fingerprint": "sha256:58025a3b801f8759c5c122af47d17fcdb96eecad0206dc00a990f4f3b158b6e4",
+  "contract_fingerprint": "sha256:28230b506598b57e5e7a7e2ed0cad2b77d4fe13ce33d6f1ee907412835dec4ce",
   "bom": {
-    "kit": "mawflow-seed-kit==2.19.1",
+    "kit": "mawflow-seed-kit==2.19.2",
     "contract": "seed-contract-v2"
   },
   "required_paths": [
@@ -96,6 +96,7 @@
     ".maw-template/upgrades/20260904-selectable-local-dev-and-script-contract.yaml",
     "packages/mawflow-seed-kit/pyproject.toml",
     "packages/mawflow-seed-kit/README.md",
+    "packages/mawflow-seed-kit/LICENSE",
     "packages/mawflow-seed-kit/src/mawflow_seed_kit/__init__.py",
     "packages/mawflow-seed-kit/src/mawflow_seed_kit/catalog.py",
     "packages/mawflow-seed-kit/src/mawflow_seed_kit/manifest.json",
@@ -385,7 +386,24 @@
     "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/standards/examples/material-inventory.yaml",
     "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/standards/examples/modify-preview.yaml",
     "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/standards/examples/rejections/wrong-deploy-phase.yaml",
-    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/standards/examples/test-preview.yaml"
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/standards/examples/test-preview.yaml",
+    ".maw/git-policy.example.yaml",
+    "docs/ai-coding/git-policy.md",
+    ".maw-template/upgrades/20261229-seed-execution.yaml",
+    "docs/template-migrations/20261229-seed-execution.md",
+    "tests/test_seed_initialization_parity.py",
+    "tests/test_seed_git_policy.py",
+    "tests/test_seed_execution.py",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/commands/entry_repair.py",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/commands/execution.py",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/entry_audit.py",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/git_policy.py",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/git_trust.py",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/resources/git-policy.schema.json",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/.maw/git-policy.example.yaml",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/ai-coding/git-policy.md",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/.maw-template/upgrades/20261229-seed-execution.yaml",
+    "packages/mawflow-seed-kit/src/mawflow_seed_kit/template/docs/template-migrations/20261229-seed-execution.md"
   ],
   "forbidden_paths": [
     ".maw/secrets.yaml",

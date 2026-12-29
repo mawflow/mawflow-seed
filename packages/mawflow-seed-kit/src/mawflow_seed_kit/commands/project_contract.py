@@ -47,11 +47,20 @@ def project_migration(
     execute: bool,
     confirmation: str = "",
     plan_file: Path | str | None = None,
+    persist_plan: bool = True,
 ) -> dict[str, Any]:
     project_root = Path(root).expanduser().resolve(strict=True)
     plan_path = Path(plan_file).expanduser().resolve() if plan_file else default_plan_path(project_root)
     if not execute:
         public, private = plan_migration(project_root, profile=profile)
+        if not persist_plan:
+            # An ephemeral diagnostic cannot be used as an apply token.
+            public.pop("confirmation_required", None)
+            return {
+                **public,
+                "validation": {**public["validation"], "confirmation_allowed": False},
+                "private_plan_persisted": False,
+            }
         _atomic_json(plan_path, private)
         return {
             **public,

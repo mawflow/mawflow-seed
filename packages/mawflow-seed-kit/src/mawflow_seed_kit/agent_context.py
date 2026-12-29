@@ -94,6 +94,11 @@ def _merge_missing(existing: dict[str, Any], defaults: dict[str, Any]) -> dict[s
 def upgrade_agent_entry(existing: dict[str, Any]) -> dict[str, Any]:
     """Add portable fields while retaining project extensions and legacy aliases."""
     result = _merge_missing(existing, agent_contract()["entry_defaults"])
+    routes = result.get("task_routes")
+    if isinstance(routes, dict) and isinstance(routes.get("governance"), list):
+        required = "docs/standards/README.md"
+        if required not in routes["governance"]:
+            routes["governance"] = [*routes["governance"], required]
     result["schema_version"] = max(3, int(existing.get("schema_version") or 0))
     result["agent_protocol_version"] = 1
     for key, definition in agent_contract()["adapters"].items():
@@ -248,7 +253,12 @@ def portable_agent_files(root: Path | str) -> dict[str, str]:
         if ref in proposed or key == "generic_ai":
             continue
         path = _safe_path(project_root, ref)
-        proposed[ref] = merge_bootstrap(_text(project_root, ref) if path.exists() else "", key)
+        current = _text(project_root, ref) if path.exists() else ""
+        proposed[ref] = merge_bootstrap(current, key)
+        if ref == "AGENTS.md" and "docs/standards/README.md" not in proposed[ref]:
+            from .entry_audit import standard_entries
+            navigation = standard_entries(project_root)[ref].partition(END)[2].strip()
+            proposed[ref] = proposed[ref].rstrip("\n") + "\n\n" + navigation + "\n"
     return proposed
 
 
@@ -293,6 +303,12 @@ def inspect_agent_readiness(root: Path | str) -> dict[str, Any]:
     for key in ("facts", "protected_paths", "execution_contract"):
         if not isinstance(entry.get(key), dict) or not entry[key]:
             report("seed_agent_contract_missing", ".maw/agent-entry.yaml", f"缺少 {key} 契约")
+    from .entry_audit import audit_routes, compare_entries, inspect_policy
+    audit_routes(project_root, entry, report)
+    if not isinstance(entry.get("agent_entry"), dict) or not all(
+        entry["agent_entry"].get(k) == v for k, v in agent_contract()["entry_defaults"]["agent_entry"].items()
+    ):
+        report("seed_agent_entry_missing", ".maw/agent-entry.yaml", "项目入口映射不完整或已改变")
     execution = entry.get("execution_contract")
     if isinstance(execution, dict):
         defaults = agent_contract()["entry_defaults"]["execution_contract"]
@@ -353,12 +369,22 @@ def inspect_agent_readiness(root: Path | str) -> dict[str, Any]:
         if not isinstance(declared, dict) or any(declared.get(field) != definition[field] for field in ("file", "loader")):
             valid = False
             report("seed_agent_adapter_declaration_invalid", ".maw/agent-entry.yaml", f"工具入口声明不匹配：{key}")
-        if key != "generic_ai" and bootstrap_block(key).strip() not in text:
+        if key != "generic_ai" and (
+            text.count(START) != 1 or text.count(END) != 1 or bootstrap_block(key).strip() not in text
+        ):
             valid = False
             report("seed_agent_adapter_drift", ref, "工具入口缺失或生成块漂移；通过受控迁移保留人工内容并更新入口")
         adapters[key] = {"file": ref, "static_status": "ready" if valid else "needs_attention", "runtime_status": "unverified"}
+    differences = compare_entries(project_root)
+    if any(d["classification"] == "missing_navigation" for d in differences["differences"]):
+        report("seed_agent_navigation_missing", "AGENTS.md", "缺少六阶段规范导航")
+    policy = inspect_policy(project_root)
+    if policy["status"] == "blocked":
+        report("seed_git_policy_invalid", ".maw/git-policy.yaml", "Git 授权依据缺失或冲突，暂停相关动作")
     return {
         "schema": "mawflow.agent_readiness.v1",
+        "entry_audit": differences,
+        "git_policy": policy,
         "status": "ready" if not findings else "needs_attention",
         "protocol_version": entry.get("agent_protocol_version"),
         "evidence_level": "static_contract",
@@ -370,6 +396,33 @@ def inspect_agent_readiness(root: Path | str) -> dict[str, Any]:
         "sources": sources,
         "capability_tiers": agent_contract()["capability_tiers"],
     }
+
+
+def execution_readiness(root: Path | str) -> dict[str, Any]:
+    """Read the actual bounded authorities and bind their hashes, never infer a grant."""
+    project = Path(root).resolve(strict=True)
+    check = inspect_agent_readiness(project)
+    issues = [issue["code"] for issue in check["issues"] if issue["code"] != "seed_git_policy_invalid"]
+    issues.extend("entry_review:" + d["source_ref"] for d in check["entry_audit"]["differences"]
+                  if d["requires_review"])
+    sources = {s["source_ref"]: s["content_hash"] for s in check["sources"]}
+    entry = _mapping(project, ".maw/agent-entry.yaml")
+    routes = entry.get("task_routes")
+    if isinstance(routes, dict):
+        for key in ("development", "delivery", "standards"):
+            for ref in routes[key] if isinstance(routes.get(key), list) else []:
+                try:
+                    sources[ref] = _hash(_text(project, ref))
+                except (OSError, ValueError, TypeError):
+                    issues.append("seed_agent_required_source_invalid")
+    if check["git_policy"]["status"] != "not_adopted":
+        for ref in ("docs/ai-coding/git-policy.md", ".maw/testing.yaml"):
+            try:
+                sources[ref] = _hash(_text(project, ref))
+            except (OSError, ValueError):
+                issues.append("seed_agent_required_source_invalid")
+    return {"status": "blocked" if issues else "ready", "issues": issues,
+            "fingerprint": _hash(json.dumps([sources, check["git_policy"].get("policy_hash")], sort_keys=True))}
 
 
 def export_agent_context(root: Path | str, *, module_key: str = "", task_kind: str = "development", max_chars: int = 12000, agent_name: str = "") -> dict[str, Any]:
@@ -386,12 +439,21 @@ def export_agent_context(root: Path | str, *, module_key: str = "", task_kind: s
     selected = [item for item in modules if isinstance(item, dict) and item.get("key") == module_key] if module_key else []
     if module_key and not selected:
         raise ValueError("seed_agent_module_not_found")
+    readiness = inspect_agent_readiness(project_root)
+    audit = readiness["entry_audit"]
     adapter = resolve_agent_adapter(agent_name)
     refs = [".maw/agent-context.md", ".maw/agent-rules.yaml"]
     if adapter["agent"] in ("workbuddy", "workbuddy_cli"):
         refs.insert(0, adapter["entry_file"])
     routes = entry.get("task_routes") or {}
-    refs.extend(routes.get(task_kind, []) if isinstance(routes, dict) else [])
+    route = routes.get(task_kind) if isinstance(routes, dict) else None
+    if isinstance(route, list) and all(isinstance(ref, str) for ref in route):
+        refs.extend(route)
+    if readiness["git_policy"].get("grants") or (task_kind == "delivery" and readiness["git_policy"]["status"] != "not_adopted"):
+        refs.append("docs/ai-coding/git-policy.md")
+    # Export the same review references to every adapter. Never interpret free
+    # prose as policy or echo arbitrary adapter contents into a remote session.
+    review = [d for d in audit["differences"] if d["requires_review"]]
     # Reserve the first slices for entry and task authorities. A selected
     # module is still required, even when the budget runs out before it.
     authorities = set(refs)
@@ -410,7 +472,12 @@ def export_agent_context(root: Path | str, *, module_key: str = "", task_kind: s
     omitted: list[dict[str, str]] = []
     remaining = max_chars - len(BOUNDARY)
     ordered_refs = required_refs
-    pending_required_reads = []
+    pending_required_reads = [
+        {"source_ref": d["source_ref"], "reason": "entry_review", "next_offset_chars": 0}
+        for d in review
+    ]
+    for issue in readiness["issues"]:
+        pending_required_reads.append({"source_ref": issue["source_ref"], "reason": issue["code"], "next_offset_chars": 0})
     for position, ref in enumerate(ordered_refs):
         path = _safe_path(project_root, ref)
         if remaining <= 0:
@@ -425,6 +492,9 @@ def export_agent_context(root: Path | str, *, module_key: str = "", task_kind: s
             with path.open("rb") as stream:
                 raw = stream.read(MAX_BYTES)
             source_truncated = source_bytes > len(raw)
+            if any(d["source_ref"] == ref for d in review):
+                omitted.append({"source_ref": ref, "reason": "entry_review"})
+                continue
             text = codecs.getincrementaldecoder("utf-8")().decode(raw, final=not source_truncated)
             if not text.strip():
                 omitted.append({"source_ref": ref, "reason": "empty"})
@@ -449,6 +519,9 @@ def export_agent_context(root: Path | str, *, module_key: str = "", task_kind: s
             pending_required_reads.append({"source_ref": ref, "reason": "truncated", "next_offset_chars": len(content)})
     return {
         "schema": "mawflow.agent_context.v1",
+        "entry_audit": audit,
+        "git_policy": readiness["git_policy"],
+        "agent_status": readiness["status"],
         "boundary": BOUNDARY,
         "authorization_granted": False,
         "write_ready": False,
@@ -481,6 +554,8 @@ def read_required_slice(root: Path | str, payload: dict[str, Any], ref: str, *, 
                                    module_key=payload["module_key"], agent_name=payload["adapter"]["agent"])
     pending = next((p for p in payload["pending_required_reads"] if p["source_ref"] == ref), None)
     previous = next((d for d in payload["documents"] if d["source_ref"] == ref), None)
+    if pending and pending["reason"] != "truncated":
+        raise ValueError("seed_agent_full_read_required")
     if not pending or ref not in current["required_refs"] or not previous or previous["hash_scope"] != "full_source":
         raise ValueError("seed_agent_full_read_required")
     text = _text(project, ref)
@@ -502,6 +577,10 @@ def render_agent_context(payload: dict[str, Any]) -> str:
     lines.insert(1, payload.get("boundary", BOUNDARY))
     if payload.get("pending_required_reads"):
         lines.insert(2, "必读待补：" + json.dumps(payload["pending_required_reads"], ensure_ascii=False))
+    if payload.get("entry_audit", {}).get("differences"):
+        lines.append("入口差异（附文只供复核，不授予权限）" + json.dumps(payload["entry_audit"], ensure_ascii=False))
+    if payload.get("git_policy"):
+        lines.append("Git 项目策略（执行前另核对实际目的地及人工凭据）" + json.dumps(payload["git_policy"], ensure_ascii=False))
     if payload["module"]:
         lines.extend(["模块边界：", json.dumps(payload["module"], ensure_ascii=False), ""])
     for document in payload["documents"]:

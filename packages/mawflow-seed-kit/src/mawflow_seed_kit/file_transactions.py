@@ -115,6 +115,9 @@ def _compensate(root: Path, journal: dict[str, Any], journal_path: Path) -> bool
             original_exists = bool(entry["existed"])
             if exists == original_exists and digest(current) == entry["actual_original_hash"]:
                 entry["state"] = "restored"
+            elif entry.get("remove_created_entry") and not exists and original_exists:
+                atomic_write(path, entry["actual_original_text"], int(entry["mode"]))
+                entry["state"] = "restored"
             elif exists and digest(current) == entry["proposed_hash"]:
                 if original_exists:
                     atomic_write(path, entry["actual_original_text"], int(entry["mode"]))
@@ -190,7 +193,12 @@ def apply_file_transaction(
                     raise ValueError("seed_change_config_conflict")
                 entry["state"] = "writing"
                 _save_journal(journal_path, journal)
-                atomic_write(path, str(entry["proposed_text"]), int(entry["mode"]) or 0o600)
+                if entry.get("remove_created_entry"):
+                    if not plan_key.startswith("agent-") or not exists or entry["proposed_text"]:
+                        raise ValueError("seed_change_invalid_restore")
+                    path.unlink()
+                else:
+                    atomic_write(path, str(entry["proposed_text"]), int(entry["mode"]) or 0o600)
                 entry["state"] = "written"
                 _save_journal(journal_path, journal)
                 if read_text(path)[0] != entry["proposed_text"]:

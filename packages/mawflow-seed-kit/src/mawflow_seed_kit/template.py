@@ -85,6 +85,8 @@ def materialize_project(
     profile_payload = yaml.safe_load(
         files("mawflow_seed_kit").joinpath(f"resources/profiles/{profile}.yaml").read_text(encoding="utf-8")
     )
+    # Authorizations belong to the originating project, never to its descendants.
+    _write_yaml(destination / ".maw/git-policy.yaml", {"schema_version": 1, "project_key": project_key, "grants": []})
     _write_yaml(destination / ".maw/components.yaml", {"schema_version": 2, "components": profile_payload["components"]})
     _write_yaml(destination / ".maw/modules.yaml", {"schema_version": 2, "modules": profile_payload["modules"]})
     _write_yaml(destination / ".maw/app-runtime.yaml", {"schema_version": 2, "app_runtime": {"apps": profile_payload["apps"]}})

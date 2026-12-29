@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 import hashlib
@@ -21,6 +23,8 @@ from .template_sources import (
     TemplateSourceConfig,
     TemplateSourceError,
     materialize_template_source,
+    require_manifest,
+    template_tree_sha256,
 )
 
 
@@ -132,22 +136,41 @@ def source_metadata_for_project(config: ProjectInitConfig, materialized: Materia
     }
 
 
-def initialize_git_repository(target: Path, enabled: bool) -> dict[str, Any]:
+def initialize_git_repository(
+    target: Path, enabled: bool, *, projection: dict[str, Any] | None = None
+) -> dict[str, Any]:
     if not enabled:
         return {"git_init": False, "git_status": "skipped"}
     if (target / ".git").exists():
         return {"git_init": True, "git_status": "already_exists"}
     if shutil.which("git") is None:
         raise ProjectInitError("git_not_available")
-    projection = compile_project_definition(target)
-    default_branch = str(projection.get("project", {}).get("default_branch") or "main")
+    # Only select the local unborn HEAD. Baseline commits and publication belong
+    # to the separately authorized repository setup workflow.
+    if projection is None:
+        projection = compile_project_definition(target)
+    lifecycle = projection["configs"][".maw/project-lifecycle.yaml"].get("project_lifecycle")
+    git = lifecycle.get("git") if isinstance(lifecycle, dict) else None
+    if not isinstance(git, dict):
+        raise ProjectInitError("seed_git_lifecycle_invalid")
+    initialization = git.get("initialization", {})
+    roles = git.get("branch_roles", {})
+    if not isinstance(initialization, dict) or not isinstance(roles, dict):
+        raise ProjectInitError("seed_git_lifecycle_invalid")
+    default_branch = (
+        initialization.get("checkout_after_create")
+        or roles.get("development_integration")
+        or projection["project"].get("default_branch")
+    )
+    if not isinstance(default_branch, str) or not default_branch.strip():
+        raise ProjectInitError("seed_git_lifecycle_invalid")
     completed = subprocess.run(
         ["git", "init", f"--initial-branch={default_branch}"],
         cwd=target, text=True, capture_output=True, check=False,
     )
     if completed.returncode != 0:
         raise ProjectInitError(completed.stderr.strip() or completed.stdout.strip() or "git_init_failed")
-    return {"git_init": True, "git_status": "initialized"}
+    return {"git_init": True, "git_status": "initialized", "initial_branch": default_branch}
 
 
 def created_files(target: Path) -> list[str]:
@@ -201,45 +224,68 @@ def run_template_quick_check(target: Path, materialized: MaterializedTemplate) -
 
 def public_source_metadata(config: ProjectInitConfig, materialized: MaterializedTemplate) -> dict[str, Any]:
     metadata = dict(materialized.metadata)
-    if metadata.get("source_type") == "local" and metadata.get("path"):
+    if metadata.get("path"):
         raw_path = str(metadata.pop("path"))
         metadata["path"] = "<local-template>"
         metadata["path_fingerprint"] = f"sha256:{hashlib.sha256(raw_path.encode('utf-8')).hexdigest()}"
     return metadata
 
 
-def init_project(config: ProjectInitConfig, cwd: Path | None = None) -> dict[str, Any]:
-    target, explicit_target = target_path_for(config, cwd)
-    ensure_target_allowed(target, explicit_target)
-    ensure_target_empty(target)
+def _select_distribution_template(materialized: MaterializedTemplate, manifest: dict[str, Any]) -> None:
+    """The public Git repository contains the authoring project AND the Kit's template."""
+    if not materialized.metadata.get("public_payload_schema"):
+        return
+    package = materialized.template_dir
+    for part in ("packages", "mawflow-seed-kit", "src", "mawflow_seed_kit"):
+        package = package / part
+        if package.is_symlink():
+            raise ProjectInitError("seed_public_kit_symlink")
+    if not package.exists():
+        # Older standalone payloads are themselves project templates.
+        return
+    template = package / "template"
+    package_manifest = package / "manifest.json"
+    if template.is_symlink() or package_manifest.is_symlink() or not template.is_dir():
+        raise ProjectInitError("seed_public_kit_template_invalid")
+    embedded = require_manifest(package_manifest, source_type="package")
+    if any(embedded.get(k) != manifest.get(k) for k in ("version", "contract_version", "contract_fingerprint")):
+        raise ProjectInitError("seed_public_kit_manifest_mismatch")
+    materialized.template_dir = template
+    materialized.metadata["public_payload_tree_sha256"] = materialized.metadata.get("template_tree_sha256")
+    materialized.metadata["template_tree_sha256"] = template_tree_sha256(template)
+
+
+@contextmanager
+def staged_project(
+    config: ProjectInitConfig, *, parent: Path | None = None
+) -> Iterator[tuple[Path, dict[str, Any], dict[str, Any]]]:
+    """Build the same verified project for a new directory and in-place initialization."""
+    if config.source == "package" and (config.repo or config.ref or config.path):
+        raise ProjectInitError("package_source_overrides_not_supported")
+    if config.source != "package" and (
+        config.template != DEFAULT_TEMPLATE_PACKAGE or config.index_url != DEFAULT_PACKAGE_INDEX_URL
+    ):
+        raise ProjectInitError("non_package_source_overrides_not_supported")
+    if config.source == "local" and (config.repo or config.ref):
+        raise ProjectInitError("local_source_overrides_not_supported")
+    if config.source in {"git", "github", "gitee"} and config.path:
+        raise ProjectInitError("git_source_path_not_supported")
+    ref = config.ref
+    if config.source in {"github", "gitee"} and not ref and config.template_version:
+        ref = "v" + config.template_version.removeprefix("v")
     source_config = TemplateSourceConfig(
         source=config.source,
         index_url=config.index_url,
         template=config.template,
         template_version=config.template_version,
         repo=config.repo,
-        ref=config.ref,
+        ref=ref,
         path=config.path,
         git_env=config.git_env,
     )
     materialized: MaterializedTemplate | None = None
-    staging: Path | None = None
     try:
         materialized = materialize_template_source(source_config)
-        scan_template_safety(materialized.template_dir)
-        source = public_source_metadata(config, materialized)
-        plan = {
-            "schema": "mawflow.project_init.result.v2",
-            "status": "planned" if config.plan_only else "ready_to_initialize",
-            "project_name": config.name,
-            "target_dir": str(target),
-            "target_state": "empty_existing" if target.exists() else "new",
-            "source": source,
-            "write_policy": "atomic_new_directory_only",
-            "rollback_hint": "Remove only the newly created target directory before adding project work.",
-        }
-        if config.plan_only:
-            return plan
         manifest = (
             json.loads(materialized.manifest_path.read_text(encoding="utf-8"))
             if materialized.manifest_path is not None
@@ -247,75 +293,105 @@ def init_project(config: ProjectInitConfig, cwd: Path | None = None) -> dict[str
         )
         if manifest.get("name") != "mawflow-seed-kit" or int(manifest.get("contract_version") or 0) != 2:
             raise ProjectInitError("seed_contract_v2_source_required")
+        version = str(manifest.get("version") or "")
+        if config.template_version and config.template_version.removeprefix("v") != version.removeprefix("v"):
+            raise ProjectInitError("seed_template_version_mismatch")
+        materialized.metadata["version"] = version
+        _select_distribution_template(materialized, manifest)
+        scan_template_safety(materialized.template_dir)
+        repo = str(materialized.metadata.get("repo") or "")
+        if repo.startswith("file:") or (repo and Path(repo).is_absolute()):
+            materialized.metadata.update(path=repo, repo="")
+        with tempfile.TemporaryDirectory(prefix="mawflow-init-", dir=parent) as temporary:
+            staging = Path(temporary) / "project"
+            project_key = slugify_project_key(config.name)
+            materialize_parameters = inspect.signature(materialize_project).parameters
+            seed_21_fields = {
+                "classification": config.classification,
+                "technology": config.technology,
+                "credential_requirements": config.credential_requirements,
+            }
+            if config.require_seed_2_1 and not set(seed_21_fields) <= set(
+                materialize_parameters
+            ):
+                raise ProjectInitError("seed_contract_2_1_package_required")
+            materialize_kwargs = {
+                key: value
+                for key, value in seed_21_fields.items()
+                if key in materialize_parameters and value is not None
+            }
+            materialize_project(
+                staging,
+                project_key=project_key,
+                name=config.name,
+                profile=config.profile,
+                source={**source_metadata_for_project(config, materialized), "kind": config.source},
+                template_root=materialized.template_dir,
+                seed_version=str(manifest.get("version") or ""),
+                seed_fingerprint=str(manifest.get("contract_fingerprint") or ""),
+                **materialize_kwargs,
+            )
+            verification = (
+                {"status": "not_run", "command": []}
+                if config.plan_only else run_template_quick_check(staging, materialized)
+            )
+            projection = compile_project_definition(staging)
+            if projection["status"] != "ready":
+                raise ProjectInitError("seed_contract_v2_compilation_failed")
+            if projection.get("agent_readiness", {}).get("status") != "ready":
+                raise ProjectInitError("seed_agent_readiness_required")
+            details = {
+                "project_name": config.name,
+                "profile": config.profile,
+                "source": public_source_metadata(config, materialized),
+                "verification": verification,
+                "project_key": project_key,
+                "contract_version": projection["contract_version"],
+                "contract_fingerprint": projection["contract_fingerprint"],
+                "projection_fingerprint": projection["fingerprint"],
+                "agent_readiness": projection["agent_readiness"]["status"],
+            }
+            yield staging, details, projection
+    except TemplateSourceError as exc:
+        raise ProjectInitError(str(exc)) from exc
+    finally:
+        if materialized is not None:
+            materialized.close()
+
+
+def init_project(config: ProjectInitConfig, cwd: Path | None = None) -> dict[str, Any]:
+    target, explicit_target = target_path_for(config, cwd)
+    ensure_target_allowed(target, explicit_target)
+    ensure_target_empty(target)
+    if not config.plan_only:
         target.parent.mkdir(parents=True, exist_ok=True)
-        staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.mawflow-init-", dir=target.parent))
-        shutil.rmtree(staging)
-        project_key = slugify_project_key(config.name)
-        materialize_parameters = inspect.signature(materialize_project).parameters
-        seed_21_fields = {
-            "classification": config.classification,
-            "technology": config.technology,
-            "credential_requirements": config.credential_requirements,
+    with staged_project(config, parent=None if config.plan_only else target.parent) as (staging, details, projection):
+        result = {
+            **details,
+            "schema": "mawflow.project_init.result.v2",
+            "target_dir": str(target),
+            "target_state": "empty_existing" if target.exists() else "new",
+            "write_policy": "atomic_new_directory_only",
+            "rollback_hint": "Remove only the newly created target directory before adding project work.",
         }
-        if config.require_seed_2_1 and not set(seed_21_fields) <= set(
-            materialize_parameters
-        ):
-            raise ProjectInitError("seed_contract_2_1_package_required")
-        materialize_kwargs = {
-            key: value
-            for key, value in seed_21_fields.items()
-            if key in materialize_parameters and value is not None
-        }
-        materialize_project(
-            staging,
-            project_key=project_key,
-            name=config.name,
-            profile=config.profile,
-            source={**source_metadata_for_project(config, materialized), "kind": config.source},
-            template_root=materialized.template_dir,
-            seed_version=str(manifest.get("version") or ""),
-            seed_fingerprint=str(manifest.get("contract_fingerprint") or ""),
-            **materialize_kwargs,
-        )
-        verification = run_template_quick_check(staging, materialized)
-        projection = compile_project_definition(staging)
-        if projection["status"] != "ready":
-            raise ProjectInitError("seed_contract_v2_compilation_failed")
-        git_result = initialize_git_repository(staging, config.git_init)
+        if config.plan_only:
+            return {**result, "status": "planned"}
+        git_result = initialize_git_repository(staging, config.git_init, projection=projection)
         files = created_files(staging)
         if target.exists():
             target.rmdir()
         staging.replace(target)
-        staging = None
         return {
-            "schema": "mawflow.project_init.result.v2",
+            **result,
+            **git_result,
             "status": "initialized",
-            "project_name": config.name,
-            "profile": config.profile,
-            "target_dir": str(target),
-            "source": source,
-            "write_policy": "atomic_new_directory_only",
             "created_files": files,
-            "verification": verification,
             "next_steps": [
                 "Read AI_START_HERE.md",
                 "Run mawflow project doctor --root .",
                 "Open the local workbench to add components, modules, applications, and environments",
                 "Commit shared .maw changes; keep .local/.maw bindings on this computer",
             ],
-            "rollback_hint": "Remove only this newly created target directory before adding project work.",
-            **git_result,
-            "project_key": project_key,
-            "contract_version": projection["contract_version"],
-            "contract_fingerprint": projection["contract_fingerprint"],
-            "projection_fingerprint": projection["fingerprint"],
             "template_source": str(target / ".maw/template-source.yaml"),
             "project_yaml": str(target / ".maw/project.yaml"),
         }
-    except TemplateSourceError as exc:
-        raise ProjectInitError(str(exc)) from exc
-    finally:
-        if staging is not None:
-            shutil.rmtree(staging, ignore_errors=True)
-        if materialized is not None:
-            materialized.close()

@@ -6,6 +6,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import tempfile
 from typing import Any
 
 from .seed_migration_compat import (
@@ -14,12 +15,14 @@ from .seed_migration_compat import (
 )
 from .git_environment import git_read_only_environment
 
+from .template_sources import DEFAULT_TEMPLATE_PACKAGE, DEFAULT_PACKAGE_INDEX_URL
 from .project_contract import project_doctor, project_migration
 from .project_init import (
     ProjectInitConfig,
     ProjectInitError,
     init_project,
     initialize_git_repository,
+    staged_project,
 )
 
 
@@ -193,6 +196,7 @@ def _projection_summary(projection: object) -> dict[str, Any]:
         "fingerprint": value.get("fingerprint"),
         "summary": value.get("summary"),
         "issues": list(value.get("issues") or [])[:20],
+        "agent_readiness": (value.get("agent_readiness") or {}).get("status"),
     }
 
 
@@ -208,7 +212,7 @@ def _already_seeded(root: Path, mode: str, profile: str) -> dict[str, Any]:
     if mode == "seeded_without_git":
         raise ProjectInitError("seed_project_requires_git_repository")
     projection = project_doctor(root)
-    ready = projection.get("status") == "ready"
+    ready = projection.get("status") == "ready" and projection.get("agent_readiness", {}).get("status") == "ready"
     return {
         "schema": PROJECT_INIT_SCHEMA,
         "status": "ready" if ready else "needs_attention",
@@ -221,75 +225,82 @@ def _already_seeded(root: Path, mode: str, profile: str) -> dict[str, Any]:
         "next_steps": (
             ["No initialization changes are required."]
             if ready
-            else ["Run mawflow project doctor --root . and repair the reported Seed facts."]
+            else ["Run mawflow project doctor --root . and mawflow project agents --root . to review missing facts or rules."]
         ),
     }
 
 
-def _empty_target_plan(root: Path, *, profile: str, mode: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    public, private = plan_safe_seed_migration(
-        root,
-        profile=profile,
-        initialization_mode="empty_repository",
-    )
-    validation = public.get("validation")
-    if not isinstance(validation, dict) or validation.get("status") != "ready":
-        raise ProjectInitError("seed_initialization_preview_not_ready")
-    return (
-        {
-            **public,
-            "schema": PROJECT_INIT_SCHEMA,
-            "status": "planned",
-            "mode": mode,
-            "profile": profile,
-            "target_dir": str(root),
-            "git_repository": mode == "empty_git_repository",
-            "write_policy": "read_only_empty_repository_preview",
-        },
-        private,
-    )
-
-
-def _remove_empty_target_changes(root: Path, *, remove_git: bool) -> None:
-    for path in root.iterdir():
-        if path.name == ".git" and not remove_git:
-            continue
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path, ignore_errors=True)
-        else:
-            path.unlink(missing_ok=True)
-
-
-def _seed_empty_target(root: Path, *, profile: str, initialize_git: bool) -> dict[str, Any]:
-    mode = "empty_directory" if initialize_git else "empty_git_repository"
-    _preview, private = _empty_target_plan(root, profile=profile, mode=mode)
-    git_result: dict[str, Any] = {
-        "git_init": True,
-        "git_status": "already_exists",
-    }
-    created_git = False
-    try:
-        if initialize_git:
-            git_result = initialize_git_repository(root, True)
-            if git_result.get("git_status") != "initialized":
-                raise ProjectInitError("git_initialization_failed")
-            created_git = git_result.get("git_status") == "initialized"
-        result = apply_safe_seed_migration_plan(
+def _seed_empty_target(
+    root: Path, *, config: ProjectInitConfig, mode: str
+) -> dict[str, Any]:
+    initialize_git = mode == "empty_directory"
+    if initialize_git and not config.git_init:
+        raise ProjectInitError("seed_initialization_requires_git_repository")
+    if not initialize_git and _git_changes(root):
+        # Deleted tracked files can make a dirty worktree look empty.
+        raise ProjectInitError("git_worktree_not_clean")
+    with staged_project(config) as (staging, details, projection):
+        public, private = plan_safe_seed_migration(
             root,
+            profile=config.profile,
+            initialization_mode="empty_repository",
+            prepared_project=staging,
+        )
+    if public.get("validation", {}).get("status") != "ready":
+        raise ProjectInitError("seed_initialization_preview_not_ready")
+    summary = {
+        **details,
+        "schema": PROJECT_INIT_SCHEMA,
+        "mode": mode,
+        "target_dir": str(root),
+    }
+    if config.plan_only:
+        public.pop("confirmation_required", None)
+        return {
+            **public,
+            **summary,
+            "status": "planned",
+            "git_repository": not initialize_git,
+            "write_policy": "read_only_empty_repository_preview",
+            "private_plan_persisted": False,
+            "validation": {**public["validation"], "confirmation_allowed": False},
+        }
+
+    # Keep the caller's directory inode and any existing .git (including
+    # worktree files). A failed transaction only owns its staging directory.
+    if classify_project_target(root)["mode"] != mode:
+        raise ProjectInitError("seed_initialization_target_changed")
+    with tempfile.TemporaryDirectory(prefix=".mawflow-init-", dir=root) as temporary:
+        transaction = Path(temporary)
+        result = apply_safe_seed_migration_plan(
+            transaction,
             private,
             str(private["confirmation_required"]),
-            backup_root=root / ".local" / ".maw" / "migration-backups",
+            backup_root=transaction / ".local" / ".maw" / "migration-backups",
         )
-    except Exception:
-        _remove_empty_target_changes(root, remove_git=created_git)
-        raise
+        git_result = (
+            initialize_git_repository(transaction, True, projection=projection)
+            if initialize_git
+            else {"git_init": True, "git_status": "already_exists"}
+        )
+        published: list[Path] = []
+        try:
+            for path in sorted(transaction.iterdir()):
+                destination = root / path.name
+                if destination.exists() or destination.is_symlink():
+                    raise ProjectInitError("seed_initialization_target_changed")
+                path.rename(destination)
+                published.append(destination)
+        except Exception:
+            for path in reversed(published):
+                path.rename(transaction / path.name)
+            raise
+
     public_result = _public_migration_result(result)
     return {
-        "schema": PROJECT_INIT_SCHEMA,
+        **summary,
+        **git_result,
         "status": "initialized",
-        "mode": mode,
-        "profile": profile,
-        "target_dir": str(root),
         "git_repository": True,
         "write_policy": "atomic_seed_files_with_private_backup",
         "migration": public_result,
@@ -301,7 +312,6 @@ def _seed_empty_target(root: Path, *, profile: str, initialize_git: bool) -> dic
             "Replace placeholder project facts with the repository's real facts",
             "Review git status and commit the shared Seed files",
         ],
-        **git_result,
     }
 
 
@@ -314,45 +324,29 @@ def init_or_seed_project(
     plan_file: Path | str | None = None,
     cwd: Path | None = None,
 ) -> dict[str, Any]:
+    if config.plan_only and execute:
+        raise ProjectInitError("project_plan_and_execute_conflict")
     target, project_name = resolve_project_target(config, root=root, cwd=cwd)
     state = classify_project_target(target)
     mode = str(state["mode"])
     profile = _default_profile(mode, config.profile)
 
+    config = replace(config, name=project_name, profile=profile, target_dir=str(target))
+    if execute and mode in {"new_directory", "empty_directory", "empty_git_repository"}:
+        raise ProjectInitError("seed_migration_plan_target_changed")
     if mode == "new_directory":
-        result = init_project(
-            replace(
-                config,
-                name=project_name,
-                profile=profile,
-                target_dir=str(target),
-            ),
-            cwd=cwd,
-        )
+        result = init_project(config, cwd=cwd)
         return {**result, "schema": PROJECT_INIT_SCHEMA, "mode": mode}
-    if mode in {"seeded_git_repository", "seeded_without_git"}:
-        return _already_seeded(target, mode, profile)
     if mode == "existing_directory_without_git":
         raise ProjectInitError("existing_content_requires_git_repository")
     if mode in {"empty_directory", "empty_git_repository"}:
-        if mode == "empty_directory" and not config.git_init:
-            raise ProjectInitError("seed_initialization_requires_git_repository")
-        if config.plan_only:
-            public, _private = _empty_target_plan(
-                target,
-                profile=profile,
-                mode=mode,
-            )
-            return public
-        return _seed_empty_target(
-            target,
-            profile=profile,
-            initialize_git=mode == "empty_directory",
-        )
+        return _seed_empty_target(target, config=config, mode=mode)
 
     if any(
         [
             config.source != "package",
+            config.template != DEFAULT_TEMPLATE_PACKAGE,
+            config.index_url != DEFAULT_PACKAGE_INDEX_URL,
             bool(config.template_version),
             bool(config.repo),
             bool(config.ref),
@@ -360,6 +354,9 @@ def init_or_seed_project(
         ]
     ):
         raise ProjectInitError("existing_repository_source_overrides_not_supported")
+
+    if mode in {"seeded_git_repository", "seeded_without_git"}:
+        return _already_seeded(target, mode, profile)
 
     migration_plan_path = _migration_plan_path(target, plan_file)
     allowed_refs: set[str] = set()
@@ -377,6 +374,7 @@ def init_or_seed_project(
         execute=execute,
         confirmation=confirmation,
         plan_file=plan_file,
+        persist_plan=not config.plan_only,
     )
     if execute:
         public_result = _public_migration_result(result)
@@ -400,6 +398,18 @@ def init_or_seed_project(
 
     validation = result.get("validation")
     ready = isinstance(validation, dict) and validation.get("status") == "ready"
+    if config.plan_only:
+        return {
+            **result,
+            "schema": PROJECT_INIT_SCHEMA,
+            "status": "planned" if ready else "blocked",
+            "mode": mode,
+            "profile": profile,
+            "target_dir": str(target),
+            "git_repository": True,
+            "write_policy": "read_only_existing_repository_preview",
+            "next_steps": ["Run project init without --plan to save a preview for confirmation."],
+        }
     required = str(result.get("confirmation_required") or "")
     return {
         **result,

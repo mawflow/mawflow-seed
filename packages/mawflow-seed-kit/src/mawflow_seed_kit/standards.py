@@ -315,8 +315,10 @@ def validate_authorization(root: Path, task: dict, scope: dict) -> tuple[list[st
     if (mode == "read_only" or kind == "read_only") and writes:
         issues.append("read_only_has_write_paths")
     actions = authorization.get("allowed_actions")
+    if isinstance(actions, list) and any(a not in ("read_only", "modify", "test", "deploy", "deliver") for a in actions):
+        issues.append("unknown_authorization_action")
     if mode == "read_only" and isinstance(actions, list) and any(
-            a in ("modify", "deploy", "deliver") for a in actions):
+            a not in ("read_only", "test") for a in actions):
         issues.append("read_only_actions_conflict")
     if not string_list(actions) or kind not in actions:
         issues.append("operation_outside_declared_authorization")

@@ -1,7 +1,7 @@
 {
   "schema": "mawflow.seed_contract_catalog.v2",
   "contract_version": 2,
-  "seed_version": "2.19.1",
+  "seed_version": "2.19.2",
   "required_files": [
     ".maw/seed.lock",
     ".maw/project.yaml",
@@ -392,7 +392,7 @@
   "agent_bootstrap": {
     "protocol_version": 1,
     "resource": "resources/agent-contract.v1.json",
-    "resource_hash": "sha256:8c20c9a9afe3c0a4d91add4b61b8535418be51b138aa27dc6024dc7007f8068c",
+    "resource_hash": "sha256:86787b9f50db4719af69f8cd32ab834a4c8f25c7972d9eaab740be5e599173d4",
     "required_files": [
       "AGENTS.md",
       "WORKBUDDY.md",

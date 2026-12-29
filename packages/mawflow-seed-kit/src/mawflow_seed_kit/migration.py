@@ -719,12 +719,33 @@ def plan_migration(
     *,
     profile: str = "web-api",
     initialization_mode: str = "existing_repository",
+    prepared_project: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if initialization_mode not in {"existing_repository", "empty_repository"}:
         raise ValueError("seed_migration_initialization_mode_invalid")
     project_root = Path(root).expanduser().resolve(strict=True)
     from .compatibility import require_compatible_migration
     require_compatible_migration(project_root)
+    if prepared_project is not None:
+        if initialization_mode != "empty_repository" or any(
+            child.name != ".git" for child in project_root.iterdir()
+        ):
+            raise ValueError("seed_initialization_target_changed")
+        # Use the verified project verbatim, including its source lock and
+        # profile. Never graft defaults from the executing Kit onto it.
+        desired = {}
+        for path in prepared_project.rglob("*"):
+            if path.is_symlink():
+                raise ValueError("seed_initialization_symlink_unsupported")
+            if path.is_file():
+                try:
+                    desired[path.relative_to(prepared_project).as_posix()] = path.read_text(encoding="utf-8")
+                except UnicodeDecodeError as exc:
+                    raise ValueError("seed_empty_repository_binary_template_unsupported") from exc
+        return _file_plan(
+            project_root, profile, initialization_mode, desired, [],
+            {"incremental_existing_files_only": True, "protected_existing_paths": []},
+        )
     existing_project = _read_mapping(project_root / ".maw/project.yaml").get("project", {})
     legacy = existing_project.get("project", {}) if isinstance(existing_project, dict) else {}
     raw_project_key = (
@@ -751,6 +772,7 @@ def plan_migration(
                 desired[source_ref] = path.read_text(encoding="utf-8")
 
     if initialization_mode == "existing_repository":
+        desired.pop(".maw/git-policy.yaml", None)
         desired[".maw/project.yaml"] = _normalized_project(
             project_root, project_key, name
         )
@@ -841,8 +863,11 @@ def plan_migration(
     technology_field_normalizations: list[dict[str, Any]] = []
     from .agent_context import portable_agent_files
 
-    # Managed blocks and missing protocol fields are additive; custom prose stays.
-    desired.update(portable_agent_files(project_root))
+    # Missing files already have the complete materialized template, including
+    # unmanaged navigation and project-level defaults absent from the adapter.
+    for ref, proposal in portable_agent_files(project_root).items():
+        if (project_root / ref).is_file() or ref not in desired:
+            desired[ref] = proposal
     with tempfile.TemporaryDirectory(
         prefix="mawflow-seed-migration-repair-"
     ) as repair_temporary:
@@ -860,17 +885,42 @@ def plan_migration(
             )
             desired.update(repaired_texts)
 
+    deletes = [old_ref for old_ref in legacy_local if (project_root / old_ref).is_file()]
+    return _file_plan(
+        project_root, profile, initialization_mode, desired, deletes,
+        {
+            "incremental_existing_files_only": True,
+            "business_readme_preserved": (
+                project_root / "README.md"
+            ).is_file(),
+            "protected_existing_paths": sorted(protected_existing_paths),
+            "module_field_additions": module_field_additions,
+            "technology_field_normalizations": technology_field_normalizations,
+            "module_facts_preserved": True,
+            "project_owned_yaml_text_preserved": True,
+            "local_overlay_compatibility": local_overlay_compatibility,
+        },
+    )
+
+
+def _file_plan(
+    project_root: Path,
+    profile: str,
+    initialization_mode: str,
+    desired: dict[str, str],
+    deletes: list[str],
+    safety: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
     writes: list[dict[str, Any]] = []
     private_writes: list[dict[str, Any]] = []
     for source_ref, proposed in sorted(desired.items()):
         path = project_root / source_ref
         existed = path.is_file() and not path.is_symlink()
         original = path.read_text(encoding="utf-8") if existed else ""
-        if original == proposed:
+        if existed and original == proposed:
             continue
         writes.append({"source_ref": source_ref, "action": "update" if existed else "create", "expected_hash": _hash(original), "proposed_hash": _hash(proposed), "diff_lines": list(difflib.unified_diff(original.splitlines(), proposed.splitlines(), fromfile=source_ref, tofile=source_ref, lineterm=""))[:200]})
         private_writes.append({"source_ref": source_ref, "original_text": original, "proposed_text": proposed, "existed": existed})
-    deletes = [old_ref for old_ref in legacy_local if (project_root / old_ref).is_file()]
     if not writes and not deletes:
         raise ValueError("seed_migration_no_changes")
     plan_key = f"seedmigration-{secrets.token_hex(12)}"
@@ -888,18 +938,7 @@ def plan_migration(
         "confirmation_required": f"MIGRATE {plan_key[-8:].upper()}",
         "created_at": now.isoformat(),
         "expires_at": (now + timedelta(minutes=30)).isoformat(),
-        "migration_safety": {
-            "incremental_existing_files_only": True,
-            "business_readme_preserved": (
-                project_root / "README.md"
-            ).is_file(),
-            "protected_existing_paths": sorted(protected_existing_paths),
-            "module_field_additions": module_field_additions,
-            "technology_field_normalizations": technology_field_normalizations,
-            "module_facts_preserved": True,
-            "project_owned_yaml_text_preserved": True,
-            "local_overlay_compatibility": local_overlay_compatibility,
-        },
+        "migration_safety": safety,
     }
     return public, {**public, "private_writes": private_writes, "private_deletes": [{"source_ref": ref, "original_text": (project_root / ref).read_text(encoding="utf-8")} for ref in deletes]}
 
@@ -919,12 +958,18 @@ def apply_migration_plan(root: Path | str, plan: dict[str, Any], confirmation: s
         raise ValueError("seed_migration_private_plan_required")
     backup_dir = Path(backup_root).expanduser().resolve() / str(plan["plan_key"])
     backup_dir.mkdir(parents=True, exist_ok=False)
+    written: list[dict[str, Any]] = []
+    removed: list[dict[str, Any]] = []
     try:
         for item in [*writes, *deletes]:
             path = project_root / str(item["source_ref"])
             existed = path.is_file() and not path.is_symlink()
             current = path.read_text(encoding="utf-8") if existed else ""
-            if current != item["original_text"]:
+            if (
+                path.is_symlink()
+                or existed != item.get("existed", True)
+                or current != item["original_text"]
+            ):
                 raise ValueError("seed_migration_config_conflict")
             if existed:
                 _atomic_write(backup_dir / str(item["source_ref"]), current)
@@ -955,9 +1000,15 @@ def apply_migration_plan(root: Path | str, plan: dict[str, Any], confirmation: s
         )
         for item in writes:
             _atomic_write(project_root / str(item["source_ref"]), str(item["proposed_text"]), 0o644)
+            written.append(item)
         for item in deletes:
             (project_root / str(item["source_ref"])).unlink()
+            removed.append(item)
         projection = compile_project_definition(project_root)
+        if (
+            plan.get("initialization_mode") == "empty_repository" or plan.get("require_agent_readiness")
+        ) and projection.get("agent_readiness", {}).get("status") != "ready":
+            raise ValueError("seed_agent_readiness_required")
         if projection["status"] != "ready":
             issue_codes = ",".join(
                 ":".join(
@@ -969,14 +1020,20 @@ def apply_migration_plan(root: Path | str, plan: dict[str, Any], confirmation: s
             )
             raise ValueError(f"seed_migration_validation_failed:{issue_codes or 'invalid'}")
     except Exception:
-        for item in writes:
+        # A failed preflight has written nothing. Never roll another writer's
+        # newer content back to the stale snapshot in this plan.
+        for item in reversed(removed):
             path = project_root / str(item["source_ref"])
+            if not path.exists() and not path.is_symlink():
+                _atomic_write(path, str(item["original_text"]), 0o600)
+        for item in reversed(written):
+            path = project_root / str(item["source_ref"])
+            if path.is_symlink() or not path.is_file() or path.read_text(encoding="utf-8") != item["proposed_text"]:
+                continue
             if item["existed"]:
                 _atomic_write(path, str(item["original_text"]), 0o644)
             else:
-                path.unlink(missing_ok=True)
-        for item in deletes:
-            _atomic_write(project_root / str(item["source_ref"]), str(item["original_text"]), 0o600)
+                path.unlink()
         raise
     return {
         "schema": "mawflow.seed_migration_result.v2",

@@ -111,5 +111,12 @@ def project_doctor_output(result):
                               "issues_omitted": max(0, len(issues) - 50), "diagnostics_omitted": max(0, len(diagnostics) - 50)}
     if isinstance(output.get("tool_compatibility"), dict):
         output["tool_compatibility"] = {key: value[:128] if isinstance(value, str) else value for key, value in output["tool_compatibility"].items()}
+    agents = result.get("agent_readiness")
+    if isinstance(agents, dict):
+        output["agent_readiness"] = {
+            "status": agents["status"], "runtime_verified": False,
+            "issues": [{k: i[k] for k in ("code", "source_ref")} for i in agents["issues"][:50]],
+            "entry_audit": agents.get("entry_audit"), "git_policy_status": agents.get("git_policy", {}).get("status"),
+        }
     output["mutated"] = False
     return output

@@ -111,6 +111,8 @@ def build_parser(*, prog: str = "mawflow") -> argparse.ArgumentParser:
     adopt.add_argument("--execute", action="store_true")
     adopt.add_argument("--confirm", default="")
     adopt.add_argument("--plan-file", default="")
+    from mawflow_seed_kit.commands.execution import configure as configure_execution
+    configure_execution(project_sub)
     agent_doctor = project_sub.add_parser("agents", help="Check portable Agent entry readiness without running an Agent.")
     agent_doctor.add_argument("--root", default=".")
     agent_context = project_sub.add_parser("context", help="Export bounded shared project context for local or web Agents.")
@@ -346,7 +348,7 @@ def main(argv: list[str] | None = None, *, authorize_upgrade: Callable[[], objec
         _json_print(runtime_info())
         return 0
     if args.area == "capabilities":
-        _json_print({"schema": "mawflow.seed_cli.capabilities.v1", "version": runtime_info()["seed_version"], "runtime": runtime_info(), "profile": "seed-cli", "host_required": False, "daily_login_required": False, "capabilities": ["cli.read_only", "cli.output_contract.v1", "cli.runtime_info", "cli.doctor_summary", "project.init.current_directory", "project.init.existing_git", "project.init.idempotent", "component.lifecycle", "component_source_branch_ref_v1", "project.agent_context", "project.governance.v1", "project.upgrade.online_account_required"]})
+        _json_print({"schema": "mawflow.seed_cli.capabilities.v1", "version": runtime_info()["seed_version"], "runtime": runtime_info(), "profile": "seed-cli", "host_required": False, "daily_login_required": False, "capabilities": ["cli.read_only", "cli.output_contract.v1", "cli.runtime_info", "cli.doctor_summary", "project.init.current_directory", "project.init.existing_git", "project.init.idempotent", "component.lifecycle", "component_source_branch_ref_v1", "project.agent_context", "project.git_policy.v1", "project.agent_repair.v1", "project.governance.v1", "project.upgrade.online_account_required"]})
         return 0
     if args.area == "project" and args.command == "upgrade" and args.execute and not args.rollback:
         try:
@@ -657,6 +659,13 @@ def main(argv: list[str] | None = None, *, authorize_upgrade: Callable[[], objec
                 reason = str(exc) if isinstance(exc, ValueError) and str(exc).replace("_", "").isalnum() else "governance_request_invalid"
                 _json_print({"status": "failed", "error": reason, "message": "口径操作未完成，请核对版本、预览和确认范围。"})
                 return 1
+        if args.command in {"git-policy", "repair-agents"}:
+            try:
+                from mawflow_seed_kit.commands.execution import dispatch
+            except ImportError:
+                _json_print({"status": "blocked", "error": "seed_execution_kit_upgrade_required"})
+                return 1
+            return dispatch(args, _json_print)
         if args.command in {"agents", "context"}:
             try:
                 if args.command == "agents":
@@ -680,7 +689,8 @@ def main(argv: list[str] | None = None, *, authorize_upgrade: Callable[[], objec
             try:
                 result = project_doctor(Path(args.root))
                 _json_print(project_doctor_output(result))
-                return 0 if result.get("status") == "ready" else 1
+                return 0 if (result.get("status") == "ready" and
+                             result.get("agent_readiness", {}).get("status") == "ready") else 1
             except (OSError, ValueError) as exc:
                 _json_print({"schema": "mawflow.seed_project_definition.v2", "status": "failed", "error": str(exc)})
                 return 1

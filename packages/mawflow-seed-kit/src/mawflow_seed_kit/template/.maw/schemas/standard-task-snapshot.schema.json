@@ -242,7 +242,7 @@
         "allowed_actions": {
           "type": "array",
           "items": {
-            "type": "string"
+            "enum": ["read_only", "modify", "test", "deploy", "deliver"]
           }
         }
       }

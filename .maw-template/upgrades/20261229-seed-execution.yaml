@@ -1,0 +1,23 @@
+schema_version: 1
+upgrade_key: 20261229-seed-execution
+title: 统一新项目入口并核对逐仓交付授权
+risk_level: T2
+status: active
+summary:
+- 新目录、空目录、空仓统一物化标准契约，使用空授权清单。
+- 已有项目只预览差异，保留附文和授权来源，逐项确认。
+source_template_files:
+- .maw/git-policy.example.yaml
+- docs/ai-coding/git-policy.md
+- docs/template-migrations/20261229-seed-execution.md
+target_project_policy:
+  upgrade_mode: audit_first_then_incremental_merge
+  preserve_target_facts: true
+  protect: [project identity, business files, grants, governance history, repository bindings, secrets]
+  forbidden:
+  - 复制项目授权、覆盖入口附文或以初始化代替定向修复
+  - 自动提交、推送或恢复已撤销的授权
+validation:
+- mawflow project agents --root .
+- mawflow project repair-agents --root .
+- mawflow project git-policy --root .

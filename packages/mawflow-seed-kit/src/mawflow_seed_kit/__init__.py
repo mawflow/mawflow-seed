@@ -79,4 +79,4 @@ __all__ = [
     "script_contract",
 ]
 
-__version__ = "2.19.1"
+__version__ = "2.19.2"

@@ -1,9 +1,9 @@
 {
   "schema": "mawflow.seed_kit.manifest.v2",
   "name": "mawflow-seed-kit",
-  "version": "2.19.1",
+  "version": "2.19.2",
   "contract_version": 2,
-  "contract_fingerprint": "sha256:58025a3b801f8759c5c122af47d17fcdb96eecad0206dc00a990f4f3b158b6e4",
+  "contract_fingerprint": "sha256:28230b506598b57e5e7a7e2ed0cad2b77d4fe13ce33d6f1ee907412835dec4ce",
   "template_root": "template",
   "profiles": [
     "blank",
@@ -120,7 +120,11 @@
     ".maw-template/upgrades/20261029-codex-builtin-browser.yaml",
     "docs/ai-coding/browser-test-plan.md",
     "docs/template-migrations/20261029-browser-preflight.md",
-    ".maw-template/upgrades/20261029-browser-preflight.yaml"
+    ".maw-template/upgrades/20261029-browser-preflight.yaml",
+    ".maw/git-policy.example.yaml",
+    "docs/ai-coding/git-policy.md",
+    ".maw-template/upgrades/20261229-seed-execution.yaml",
+    "docs/template-migrations/20261229-seed-execution.md"
   ],
   "quick_check": [
     "python3",

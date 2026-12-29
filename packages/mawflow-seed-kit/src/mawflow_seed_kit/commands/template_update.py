@@ -26,6 +26,9 @@ ENTRIES = {"AI_START_HERE.md", "AGENTS.md", "WORKBUDDY.md", "CLAUDE.md", "GEMINI
 MANAGED = {".maw/agent-entry.yaml", ".maw/agent-rules.yaml", ".maw/agent-context.md", ".maw/project-doctor.yaml", ".maw/testing.yaml"}
 # Exact shared-protocol assets; project facts and business files stay protected.
 LIFECYCLE_FILES = {
+    "docs/ai-coding/git-policy.md", ".maw/git-policy.example.yaml",
+    "docs/template-migrations/20261229-seed-execution.md",
+    ".maw-template/upgrades/20261229-seed-execution.yaml",
     "docs/ai-coding/document-source-capture.md", "docs/intake/event-template.json",
     "docs/standards/01-initiation.md", "docs/standards/02-design.md", "docs/standards/03-development.md",
     "docs/standards/04-testing.md", "docs/standards/05-deployment.md", "docs/standards/06-delivery.md",

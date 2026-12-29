@@ -727,6 +727,8 @@ def _projected_migration_validation(
     project_root: Path,
     private_writes: list[dict[str, Any]],
     private_deletes: list[dict[str, Any]],
+    *,
+    require_agent_readiness: bool = False,
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="mawflow-seed-safe-preview-") as temporary:
         preview_root = Path(temporary) / "project"
@@ -767,6 +769,9 @@ def _projected_migration_validation(
         if isinstance(item, dict)
     ]
     ready = projection.get("status") == "ready"
+    if require_agent_readiness and projection.get("agent_readiness", {}).get("status") != "ready":
+        ready = False
+        issues.extend(projection.get("agent_readiness", {}).get("issues") or [])
     return {
         "status": "ready" if ready else "blocked",
         "issue_count": len(issues),
@@ -780,12 +785,14 @@ def plan_safe_seed_migration(
     *,
     profile: str = "blank",
     initialization_mode: str = "existing_repository",
+    prepared_project: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     project_root = Path(root).expanduser().resolve(strict=True)
     public, private = plan_migration(
         project_root,
         profile=profile,
         initialization_mode=initialization_mode,
+        prepared_project=prepared_project,
     )
     raw_private_writes = private.get("private_writes")
     if not isinstance(raw_private_writes, list):
@@ -986,7 +993,7 @@ def plan_safe_seed_migration(
         source_ref = str(item.get("source_ref") or "")
         original = str(item.get("original_text") or "")
         proposed = str(item.get("proposed_text") or "")
-        if original == proposed:
+        if item.get("existed") and original == proposed:
             continue
         public_writes.append(
             {
@@ -1008,7 +1015,7 @@ def plan_safe_seed_migration(
     private_writes = [
         item
         for item in private_writes
-        if str(item.get("original_text") or "") != str(item.get("proposed_text") or "")
+        if not item.get("existed") or str(item.get("original_text") or "") != str(item.get("proposed_text") or "")
     ]
     private_deletes = [
         dict(item)
@@ -1025,6 +1032,7 @@ def plan_safe_seed_migration(
         project_root,
         private_writes,
         private_deletes,
+        require_agent_readiness=initialization_mode == "empty_repository",
     )
     safety = {
         "incremental_existing_files_only": True,

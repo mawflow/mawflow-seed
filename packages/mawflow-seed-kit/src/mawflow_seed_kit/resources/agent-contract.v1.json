@@ -3,6 +3,19 @@
   "protocol_version": 1,
   "entry_defaults": {
     "schema_version": 3,
+    "agent_entry": {
+      "start_here": "AI_START_HERE.md",
+      "project_definition": ".maw/project.yaml",
+      "subprojects": ".maw/subprojects.yaml",
+      "code_sources": ".maw/code-sources.yaml",
+      "deployment_targets": ".maw/deployments.yaml",
+      "components": ".maw/components.yaml",
+      "modules": ".maw/modules.yaml",
+      "lifecycle": ".maw/project-lifecycle.yaml",
+      "local_overlay_root": ".local/.maw",
+      "managed_clone_root": ".local/code-sources",
+      "secret_policy": "references_only"
+    },
     "agent_protocol_version": 1,
     "startup": {
       "recommended_order": [
@@ -50,6 +63,7 @@
         "choose real validation commands"
       ],
       "closeout": {
+        "release_policy": "docs/ai-coding/release-closeout.md",
         "required_human_fields": [
           "changes",
           "validation",
@@ -84,6 +98,24 @@
           "handoff"
         ]
       },
+      "project_governance": {
+        "schema": "mawflow.project_governance.v1",
+        "source_schema": "mawflow.document_source.v4",
+        "policy": "docs/ai-coding/project-governance.md",
+        "command": "mawflow project governance",
+        "portable_tool": "ops/scripts/manage-project-governance.py",
+        "authority": "confirmed_question_versions",
+        "confirmation_does_not_grant_execution_permission": true,
+        "consumption_requires_exact_context": true,
+        "suite_policy": "docs/ai-coding/governance-suite.md",
+        "declaration": ".maw/project-governance.yaml",
+        "baseline_task": "project_governance_baseline",
+        "human_direct_maintenance": [
+          "create",
+          "edit",
+          "retire"
+        ]
+      },
       "update_notes": {
         "policy": "docs/ai-coding/update-notes.md",
         "source": ".maw/changes/*.yaml",
@@ -96,6 +128,10 @@
         "closeout_field": "update_notes_status"
       },
       "development_resources": {
+        "device_policy_schema": "mawflow.development_resource_policy.v1",
+        "device_policy_location": "user_home/.local/config/maw-development-resources.json",
+        "host_capability": "host.development_resources",
+        "docker_runner": "python3 ops/scripts/development-resources.py run --workload docker --execute -- <authorized-command>",
         "policy": "docs/ai-coding/development-resources.md",
         "checker": "python3 ops/scripts/development-resources.py check",
         "default_heavy_job_limit": 1,
@@ -110,11 +146,7 @@
         ],
         "communication": "capability_negotiated_cli_or_authorized_local_mcp",
         "unavailable_cli": "project_files_fallback",
-        "read_only_check_no_writes": true,
-        "device_policy_schema": "mawflow.development_resource_policy.v1",
-        "device_policy_location": "user_home/.local/config/maw-development-resources.json",
-        "host_capability": "host.development_resources",
-        "docker_runner": "python3 ops/scripts/development-resources.py run --workload docker --execute -- <authorized-command>"
+        "read_only_check_no_writes": true
       },
       "standards": {
         "policy": "docs/standards/README.md",
@@ -153,27 +185,13 @@
         "automatic_cleanup_without_receipt": "pending_automatic",
         "preferred_protocol_revision": 2
       },
-      "project_governance": {
-        "schema": "mawflow.project_governance.v1",
-        "source_schema": "mawflow.document_source.v4",
-        "policy": "docs/ai-coding/project-governance.md",
-        "suite_policy": "docs/ai-coding/governance-suite.md",
-        "declaration": ".maw/project-governance.yaml",
-        "command": "mawflow project governance",
-        "portable_tool": "ops/scripts/manage-project-governance.py",
-        "authority": "confirmed_question_versions",
-        "confirmation_does_not_grant_execution_permission": true,
-        "consumption_requires_exact_context": true,
-        "baseline_task": "project_governance_baseline",
-        "human_direct_maintenance": [
-          "create",
-          "edit",
-          "retire"
-        ]
-      },
       "browser_connection": {
         "policy": "docs/ai-coding/browser-connection.md",
         "entry_selection": "user_specified_else_healthy_official",
+        "custom_proxy": "confirmed_runtime_need_only",
+        "js_reset_is_mcp_reload": false,
+        "runtime_verified_by": "fresh_discovery_open_read_click_reload_screenshot",
+        "machine_values": "local_only",
         "browser_selection": "user_specified_else_current_host_verified",
         "codex_default_browser": "capability_selected",
         "selection_guard": "current_host_surface_smoke_required",
@@ -184,14 +202,16 @@
         "native_input_concurrency": "serialized_owned_window_actions",
         "test_plan": "docs/ai-coding/browser-test-plan.md",
         "parallel_accounts": "verified_isolated_contexts_else_serial",
-        "upgrade_acceptance": "two_fresh_rounds_and_retained_proxy_regression",
-        "custom_proxy": "confirmed_runtime_need_only",
-        "js_reset_is_mcp_reload": false,
-        "runtime_verified_by": "fresh_discovery_open_read_click_reload_screenshot",
-        "machine_values": "local_only"
+        "upgrade_acceptance": "two_fresh_rounds_and_retained_proxy_regression"
       }
     },
     "task_routes": {
+      "configuration_repair": [
+        "docs/ai-instructions/instructions/configuration-repair.md"
+      ],
+      "resource_libraries": [
+        "docs/ai-coding/workspace-libraries.md"
+      ],
       "development": [
         "docs/README.md"
       ],
@@ -202,9 +222,10 @@
         "MAWFLOW_CLI.md"
       ],
       "governance": [
-        "PROJECT_COMMANDS.md",
         "docs/ai-coding/project-governance.md",
-        "docs/ai-coding/governance-suite.md"
+        "docs/ai-coding/governance-suite.md",
+        "docs/standards/README.md",
+        "PROJECT_COMMANDS.md"
       ],
       "standards": [
         "docs/standards/README.md",
@@ -238,11 +259,6 @@
         "loader": "instructions",
         "status": "supported"
       },
-      "workbuddy": {
-        "file": "WORKBUDDY.md",
-        "loader": "instructions",
-        "status": "supported"
-      },
       "generic_ai": {
         "file": "AI_START_HERE.md",
         "loader": "manual",
@@ -251,6 +267,11 @@
       "chatgpt_web": {
         "file": "CHATGPT.md",
         "loader": "repository_links",
+        "status": "supported"
+      },
+      "workbuddy": {
+        "file": "WORKBUDDY.md",
+        "loader": "instructions",
         "status": "supported"
       },
       "workbuddy_cli": {
@@ -357,6 +378,11 @@
       "id": "record_project_update_notes",
       "severity": "required",
       "summary": "获准修改且形成对使用者有意义的新增、优化、修复、安全或使用文档变化时，按 docs/ai-coding/update-notes.md 追加 update_note 权威片段并生成最近100条、完整历史与云端分页；只读不落盘，开发、发布、验证和真人验收独立标注。"
+    },
+    {
+      "id": "consume_confirmed_project_answers",
+      "severity": "required",
+      "summary": "支持项目口径协议时按 docs/ai-coding/project-governance.md 读取任务范围有效问答，并在获准修改任务记录精确版本消费回执；疑义、风险、冲突、待办和建议形成可回应问题，仅阻塞依赖动作。AI理解保持候选，人工精确确认才生效；档案实质修订映射回口径，不自动扩大授权。"
     },
     {
       "id": "coordinate_development_resources",
